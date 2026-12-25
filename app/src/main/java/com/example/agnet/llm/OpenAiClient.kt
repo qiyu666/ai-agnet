@@ -109,6 +109,47 @@ class OpenAiClient : LlmClient {
         }
     }
 
+    override suspend fun listModels(config: LlmConfig): List<OpenAiModel> =
+        withContext(Dispatchers.IO) {
+            val url = trimSlash(config.baseUrl) + "/models"
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer " + config.apiKey)
+                .get()
+                .build()
+            http(config.timeoutSec).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val body = resp.body?.string() ?: ""
+                val arr = runCatching { gson.fromJson(body, Array<OpenAiModel>::class.java) }.getOrNull()
+                    ?: return@withContext emptyList()
+                arr.mapNotNull { it.id?.takeIf { s -> s.isNotBlank() }?.let { s -> OpenAiModel(s) } }
+            }
+        }
+
+    override suspend fun getModelInfo(config: LlmConfig, model: String): OpenAiModelInfo =
+        withContext(Dispatchers.IO) {
+            val url = trimSlash(config.baseUrl) + "/models/" + model
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer " + config.apiKey)
+                .get()
+                .build()
+            http(config.timeoutSec).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext OpenAiModelInfo(model, null, null)
+                val obj = runCatching {
+                    gson.fromJson(resp.body?.string() ?: "", JsonObject::class.java)
+                }.getOrNull() ?: return@withContext OpenAiModelInfo(model, null, null)
+                val ctx = firstInt(obj, "max_input_tokens", "context_length", "context_window", "max_context_length")
+                val out = firstInt(obj, "max_output_tokens", "max_completion_tokens", "max_tokens")
+                OpenAiModelInfo(model, ctx, out)
+            }
+        }
+
+    private fun firstInt(obj: JsonObject, vararg keys: String): Int? {
+        for (k in keys) obj.get(k)?.takeIf { !it.isJsonNull }?.asInt?.let { return it }
+        return null
+    }
+
     private fun buildMessages(messages: List<ChatMessage>, config: LlmConfig): JsonArray {
         val arr = JsonArray()
         val system = config.systemPrompt.ifBlank { LlmConfig.DEFAULT_SYSTEM }

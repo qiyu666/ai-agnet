@@ -11,10 +11,12 @@
 |---|---|
 | 对话 (Agent 循环) | ReAct 式循环：模型 → 工具 → 结果回传 → 继续推理，支持流式输出、停止、清空 |
 | 文件工具 | `read_file` 读（带行号）、`write_file` 写/追加、`delete_file` 删除、`list_dir` 列目录、`move_file` 移动/重命名、`make_dir` 新建目录 |
-| 终端 | `execute_shell` 在手机上执行 shell；支持 **proot 模式**（配置 rootfs 后以模拟 root 在 Ubuntu rootfs 内执行） |
+| 终端 | `execute_shell` 在手机上执行 shell；支持 **proot 模式**（选中已安装 rootfs 后以模拟 root 执行） |
 | 搜索 | `search_files` 递归搜索文件内容 / 文件名（支持正则） |
 | 剪贴板 | `clipboard_get` / `clipboard_set` |
 | Token 统计 | 顶部实时估算 + 「Token」页：会话总量、按角色分布、累计 prompt/completion、LLM 调用次数、各工具调用次数 |
+| 模型 / rootfs 管理 | 设置里一键**拉取模型列表**、**查询上下文/最大输出**（自动回填 max_tokens）；**内置 Alpine rootfs**，可下载 Debian/Ubuntu/Arch/Alpine（清华/阿里源）并设为 proot 默认 |
+| 新会话 | 对话页顶栏「＋ 新会话」一键开新对话 |
 | 网页 | `web_fetch` 抓取网页并粗略去 HTML 标签 |
 | UI | 底部导航：对话 / 文件 / 终端 / Token / 设置；文件浏览可预览、删除、新建；运行日志可查 |
 | 持久化 | API 配置、工作目录、shell、proot rootfs 等保存到 `filesDir/settings.json`；日志按月写入 `filesDir/log/` |

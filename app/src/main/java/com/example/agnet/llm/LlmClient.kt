@@ -30,6 +30,16 @@ data class LlmResponse(
     val toolCalls: List<ToolCall>
 )
 
+/** A model id advertised by an OpenAI-compatible /models endpoint. */
+data class OpenAiModel(val id: String)
+
+/** Best-effort model capability info from /models/{id}; nulls when unknown. */
+data class OpenAiModelInfo(
+    val id: String,
+    val contextLength: Int?,
+    val maxOutput: Int?
+)
+
 /**
  * Abstraction over an LLM provider so the agent loop never touches HTTP details.
  * Implementations must be thread-safe and cancel-friendly.
@@ -47,4 +57,10 @@ interface LlmClient {
         config: LlmConfig,
         onDelta: (String) -> Unit
     ): LlmResponse
+
+    /** List available model ids. Empty when the provider has no /models endpoint. */
+    suspend fun listModels(config: LlmConfig): List<OpenAiModel>
+
+    /** Best-effort context / max-output for a model (nulls when the provider lacks data). */
+    suspend fun getModelInfo(config: LlmConfig, model: String): OpenAiModelInfo
 }

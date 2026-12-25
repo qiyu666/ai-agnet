@@ -38,6 +38,8 @@ data class LlmConfig(
     val systemPrompt: String = "",
     val maxIterations: Int = 12,
     val timeoutSec: Int = 300
+    val contextLength: Int = 0,
+    val maxOutput: Int = 0
 ) {
     companion object {
         val DEFAULT_SYSTEM = """
@@ -58,6 +60,8 @@ data class UserSettings(
     val shellBin: String = "",
     val prootRootfs: String = "",
     val prootBinary: String = "proot",
+    val activeRoot: String = "alpine-aarch64",
+    val mirror: String = "tuna",
     val autoApproveShell: Boolean = false,
     val maxToolOutputChars: Int = 20_000,
     val logVerbose: Boolean = true

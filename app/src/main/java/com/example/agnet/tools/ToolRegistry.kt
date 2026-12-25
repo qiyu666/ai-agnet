@@ -42,7 +42,8 @@ class ToolRegistry(
             SearchTool,
             ClipboardGetTool, ClipboardSetTool,
             TokenTool,
-            WebFetchTool
+            WebFetchTool,
+            ListRootsTool
         )
     }
 }

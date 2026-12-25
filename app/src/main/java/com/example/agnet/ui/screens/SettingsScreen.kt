@@ -2,6 +2,7 @@ package com.example.agnet.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agnet.data.LlmConfig
 import com.example.agnet.data.UserSettings
+import com.example.agnet.tools.RootfsManager
 import com.example.agnet.viewmodel.AgentViewModel
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +59,15 @@ fun SettingsScreen(vm: AgentViewModel) {
     var maxOutput by remember { mutableStateOf(initial.maxToolOutputChars.toString()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
     var showLog by remember { mutableStateOf(false) }
+
+    // model picker + capability
+    var showModelPicker by remember { mutableStateOf(false) }
+    // rootfs management
+    var showRootfsDialog by remember { mutableStateOf(false) }
+    var rfsDistro by remember { mutableStateOf("Alpine") }
+    var rfsMirror by remember { mutableStateOf(initial.mirror) }
+    var rfsCustomUrl by remember { mutableStateOf("") }
+    var rfsTarget by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -134,6 +147,43 @@ fun SettingsScreen(vm: AgentViewModel) {
                 textStyle = MaterialTheme.typography.bodySmall
             )
 
+            // 模型自动拉取 / 能力
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "已拉取 ${vm.modelOptions.size} 个模型",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = { vm.fetchModels() }, enabled = !vm.fetchingModels) {
+                    Text(if (vm.fetchingModels) "拉取中…" else "拉取模型列表")
+                }
+            }
+            if (vm.modelOptions.isNotEmpty()) {
+                TextButton(onClick = { showModelPicker = true }) {
+                    Text("选择模型: ${model}", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = { vm.fetchModelInfo() }) { Text("查询模型信息") }
+            }
+            vm.modelInfoLine?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             SectionTitle("环境")
             OutlinedTextField(
                 value = workDir,
@@ -171,6 +221,63 @@ fun SettingsScreen(vm: AgentViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 textStyle = MaterialTheme.typography.bodySmall
             )
+
+            // ---- rootfs / proot 发行版管理 ----
+            SectionTitle("Rootfs（proot 发行版）")
+            Text(
+                "当前默认: " + (vm.activeRootPath.ifBlank { "（无）" } else File(vm.activeRootPath).name),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = { showRootfsDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("下载 rootfs（清华 / 阿里 · Debian/Ubuntu/Arch/Alpine）")
+            }
+            if (vm.rootfsBusy) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = {
+                        val (done, total) = vm.rootfsProgress
+                        if (total <= 0) 0.4f else done.toFloat() / total.toFloat()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            vm.rootfsMsg?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            vm.installedRoots.forEach { r ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${r.name} (${r.distro} / ${r.arch})",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        if (vm.settings.activeRoot == r.name) {
+                            Text("默认", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = { vm.activateRoot(r.name) }, enabled = r.builtin == false || vm.settings.activeRoot != r.name) {
+                            Text("设为默认")
+                        }
+                        TextButton(onClick = { vm.deleteRoot(r.name) }, enabled = vm.settings.activeRoot != r.name) {
+                            Text("删除")
+                        }
+                    }
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -255,6 +362,108 @@ fun SettingsScreen(vm: AgentViewModel) {
                         Text("清空日志")
                     }
                     TextButton(onClick = { showLog = false }) { Text("关闭") }
+                }
+            }
+        )
+    }
+
+    if (showModelPicker) {
+        AlertDialog(
+            onDismissRequest = { showModelPicker = false },
+            title = { Text("选择模型") },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                    vm.modelOptions.forEach { m ->
+                        Text(
+                            m.id,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { model = m.id; showModelPicker = false }
+                                .padding(vertical = 6.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelPicker = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showRootfsDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!vm.rootfsBusy) showRootfsDialog = false },
+            title = { Text("下载 rootfs") },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    Text("发行版", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RootfsManager.DISTROS.forEach { d ->
+                            Surface(
+                                color = if (rfsDistro == d) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                modifier = Modifier.clickable { rfsDistro = d }
+                            ) {
+                                Text(
+                                    d,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("镜像源", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RootfsManager.MIRROR_NAMES.forEach { (id, label) ->
+                            Surface(
+                                color = if (rfsMirror == id) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                modifier = Modifier.clickable { rfsMirror = id }
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = rfsTarget,
+                        onValueChange = { rfsTarget = it },
+                        label = { Text("保存名（留空=发行版名）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = rfsCustomUrl,
+                        onValueChange = { rfsCustomUrl = it },
+                        label = { Text("自定义下载地址（留空=用上面的镜像）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = rfsTarget.ifBlank { rfsDistro.lowercase() }
+                        showRootfsDialog = false
+                        vm.downloadRoot(rfsDistro, rfsMirror, rfsCustomUrl, target)
+                    },
+                    enabled = !vm.rootfsBusy
+                ) { Text("下载并安装") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRootfsDialog = false }, enabled = !vm.rootfsBusy) {
+                    Text("取消")
                 }
             }
         )

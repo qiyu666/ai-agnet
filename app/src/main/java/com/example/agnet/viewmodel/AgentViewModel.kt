@@ -18,6 +18,10 @@ import com.example.agnet.data.SessionLog
 import com.example.agnet.data.TokenCounter
 import com.example.agnet.data.UserSettings
 import com.example.agnet.llm.OpenAiClient
+import com.example.agnet.llm.OpenAiModel
+import com.example.agnet.llm.OpenAiModelInfo
+import com.example.agnet.tools.InstalledRoot
+import com.example.agnet.tools.RootfsManager
 import com.example.agnet.tools.ShellExecutor
 import com.example.agnet.tools.ShellResult
 import com.example.agnet.tools.ToolContext
@@ -34,9 +38,23 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     private val registry = ToolRegistry()
     private val llmClient = OpenAiClient()
     private val agent = Agent(llmClient, registry)
+    private val rootfs = RootfsManager(app)
 
     var settings by mutableStateOf(prefStore.settings)
         private set
+
+    init {
+        // Make sure the bundled Alpine rootfs is available, and point proot at the active root.
+        rootfs.ensureBundledAlpine()
+        val s = prefStore.settings
+        val active = rootfs.listInstalled().firstOrNull { it.name == s.activeRoot }
+            ?: rootfs.listInstalled().firstOrNull()
+        if (active != null && s.prootRootfs.isBlank()) {
+            settings = s.copy(prootRootfs = active.path, activeRoot = active.name)
+            prefStore.settings = settings
+            prefStore.save()
+        }
+    }
 
     /** UI transcript (user / assistant / tool / notes). */
     val messages: SnapshotStateList<UiMessage> = mutableStateListOf()
@@ -60,6 +78,23 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     var llmCalls by mutableStateOf(0)
         private set
     val toolCallCounts = mutableStateMapOf<String, Int>()
+
+    /** Model ids fetched from the provider, plus capability info for the current model. */
+    val modelOptions = mutableStateListOf<OpenAiModel>()
+    var fetchingModels by mutableStateOf(false)
+        private set
+    var modelInfoLine by mutableStateOf<String?>(null)
+        private set
+
+    /** Rootfs state: installed list, in-progress download progress and status text. */
+    var installedRoots by mutableStateOf(rootfs.listInstalled())
+        private set
+    var rootfsBusy by mutableStateOf(false)
+        private set
+    var rootfsProgress by mutableStateOf<Pair<Long, Long>>(0L, 0L)
+        private set
+    var rootfsMsg by mutableStateOf<String?>(null)
+        private set
 
     private var job: Job? = null
 
@@ -125,6 +160,104 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         llmCalls = 0
         toolCallCounts.clear()
         status = "就绪"
+    }
+
+    /** Start a brand-new conversation (keeps settings, resets history and stats). */
+    fun newSession() {
+        clearConversation()
+        modelInfoLine = null
+        sessionLog.log("SESSION", "new conversation started")
+    }
+
+    /** The rootfs directory the active proot root currently points to (blank if none installed). */
+    val activeRootPath: String
+        get() = settings.prootRootfs.ifBlank {
+            rootfs.rootPath(settings.activeRoot).absolutePath
+        }
+
+    /** Pull the provider's model list into [modelOptions]. */
+    fun fetchModels() {
+        if (fetchingModels) return
+        fetchingModels = true
+        modelInfoLine = null
+        viewModelScope.launch {
+            val cfg = settings.llm
+            val models = runCatching { llmClient.listModels(cfg) }.getOrDefault(emptyList())
+            modelOptions.clear()
+            modelOptions.addAll(models)
+            if (models.isEmpty() && cfg.apiKey.isBlank()) {
+                rootfsMsg = null
+                status = "未设置 API Key，无法拉取模型列表"
+            } else {
+                status = "已拉取 ${models.size} 个模型"
+            }
+            fetchingModels = false
+        }
+    }
+
+    /** Fetch context / max-output for the currently configured model and auto-fill max_tokens. */
+    fun fetchModelInfo() {
+        viewModelScope.launch {
+            status = "查询模型信息…"
+            val info = runCatching { llmClient.getModelInfo(settings.llm, settings.llm.model) }.getOrNull()
+            if (info == null) {
+                modelInfoLine = "未能获取模型信息（该 API 可能不支持 /models/{id}）"
+            } else {
+                val ctx = info.contextLength
+                val out = info.maxOutput
+                modelInfoLine = "上下文 " + (ctx?.toString() ?: "未知") +
+                    " · 最大输出 " + (out?.toString() ?: "未知")
+                // Auto-fill max_tokens from the provider's max output when it's set.
+                val newMax = out?.takeIf { it > 0 } ?: settings.llm.maxTokens
+                if (newMax != settings.llm.maxTokens) {
+                    updateSettings(settings.copy(
+                        llm = settings.llm.copy(maxTokens = newMax, contextLength = ctx ?: 0, maxOutput = out ?: 0)
+                    ))
+                }
+            }
+            status = "就绪"
+        }
+    }
+
+    /** Download a distro rootfs, extract it, refresh the list and report result in [rootfsMsg]. */
+    fun downloadRoot(distro: String, mirror: String, customUrl: String, target: String) {
+        if (rootfsBusy) return
+        rootfsBusy = true
+        rootfsProgress = 0L to 0L
+        rootfsMsg = "开始下载 $distro …"
+        viewModelScope.launch {
+            val r = rootfs.download(distro, mirror, customUrl, target) { done, total ->
+                rootfsProgress = done to total
+            }
+            rootfsBusy = false
+            r.fold(
+                onSuccess = { root ->
+                    installedRoots = rootfs.listInstalled()
+                    rootfsMsg = "已安装 ${root.name} (${root.dist})"
+                    activateRoot(root.name)
+                },
+                onFailure = { e ->
+                    rootfsMsg = "下载失败: ${e.message ?: e}"
+                }
+            )
+        }
+    }
+
+    /** Mark a root as the active proot root and persist it. */
+    fun activateRoot(name: String) {
+        val path = rootfs.rootPath(name).absolutePath
+        updateSettings(settings.copy(activeRoot = name, prootRootfs = path))
+        rootfsMsg = "已设为默认: $name"
+    }
+
+    fun deleteRoot(name: String) {
+        if (settings.activeRoot == name) return
+        if (rootfs.delete(name)) {
+            installedRoots = rootfs.listInstalled()
+            rootfsMsg = "已删除 $name"
+        } else {
+            rootfsMsg = "删除失败 $name"
+        }
     }
 
     private fun handleEvent(e: AgentEvent) {

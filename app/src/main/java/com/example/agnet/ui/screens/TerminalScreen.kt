@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agnet.viewmodel.AgentViewModel
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,7 +68,8 @@ fun TerminalScreen(vm: AgentViewModel) {
         lines = lines + "$ $c"
         busy = true
         scope.launch {
-            val res = vm.runShell(c, useProot = useProot && vm.settings.prootRootfs.isNotBlank())
+            val prootOn = useProot && vm.activeRootPath.isNotBlank()
+            val res = vm.runShell(c, useProot = prootOn)
             lines = lines + res.render(20_000)
             busy = false
         }
@@ -151,16 +153,16 @@ fun TerminalScreen(vm: AgentViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (vm.settings.prootRootfs.isBlank()) "proot：未配置 rootfs（去设置里填）"
-                else "proot 模式（rootfs: ${vm.settings.prootRootfs}）",
+                if (vm.activeRootPath.isBlank()) "proot：未安装 rootfs（去设置下载/用内置 Alpine）"
+                else "proot（当前 root: ${File(vm.activeRootPath).name}）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
             Switch(
-                checked = useProot && vm.settings.prootRootfs.isNotBlank(),
+                checked = useProot && vm.activeRootPath.isNotBlank(),
                 onCheckedChange = { useProot = it },
-                enabled = vm.settings.prootRootfs.isNotBlank()
+                enabled = vm.activeRootPath.isNotBlank()
             )
         }
 

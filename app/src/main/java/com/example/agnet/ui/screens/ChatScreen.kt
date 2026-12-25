@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Send
@@ -54,6 +55,7 @@ fun ChatScreen(vm: AgentViewModel) {
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
+    var confirmNew by remember { mutableStateOf(false) }
 
     LaunchedEffect(vm.messages.size, vm.streamingText.length) {
         val count = vm.messages.size + if (vm.streamingText.isNotEmpty()) 1 else 0
@@ -81,6 +83,9 @@ fun ChatScreen(vm: AgentViewModel) {
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(end = 4.dp)
                 )
+                IconButton(onClick = { confirmNew = true }) {
+                    Icon(Icons.Filled.AddComment, contentDescription = "新会话")
+                }
                 IconButton(onClick = { vm.clearConversation() }) {
                     Icon(Icons.Filled.DeleteSweep, contentDescription = "清空对话")
                 }
@@ -177,6 +182,21 @@ fun ChatScreen(vm: AgentViewModel) {
                 )
             },
             confirmButton = { TextButton(onClick = { showLog = false }) { Text("关闭") } }
+        )
+    }
+
+    if (confirmNew) {
+        AlertDialog(
+            onDismissRequest = { confirmNew = false },
+            title = { Text("开始新会话？") },
+            text = { Text("将清空当前对话与统计，但保留设置与已安装 rootfs。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmNew = false
+                    vm.newSession()
+                }) { Text("新会话") }
+            },
+            dismissButton = { TextButton(onClick = { confirmNew = false }) { Text("取消") } }
         )
     }
 }
