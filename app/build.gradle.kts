@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Load the CI signing keystore (committed) so every build signs with the same key.
+val keystoreProps = file("../keystore.properties")
+val ks = java.util.Properties().apply {
+    if (keystoreProps.exists()) java.io.File(keystoreProps.absolutePath).inputStream().use { load(it) }
+}
+val hasSigningKey = ks.getProperty("keystoreFile") != null
+
 android {
     namespace = "com.example.agnet"
     compileSdk = 34
@@ -24,10 +31,26 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    signingConfigs {
+        if (hasSigningKey) {
+            create("ci") {
+                storeFile = rootProject.file(ks.getProperty("keystoreFile"))
+                storePassword = ks.getProperty("storePassword")
+                keyAlias = ks.getProperty("keyAlias")
+                keyPassword = ks.getProperty("keyPassword")
+                storeType = ks.getProperty("storeType") ?: "pkcs12"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (hasSigningKey) signingConfig = signingConfigs.getByName("ci")
+        }
+        debug {
+            if (hasSigningKey) signingConfig = signingConfigs.getByName("ci")
         }
     }
 }

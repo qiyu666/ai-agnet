@@ -32,17 +32,24 @@ jobs:
         with:
           gradle-version: '8.6'
 
-      - name: Build debug APK
+      - name: Build signed APKs (release + debug, same key)
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace --no-daemon
+          ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon
+
+      - name: Upload release APK (consistently signed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: agnet-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: agnet-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
 
       - name: Upload build reports on failure
         if: failure()
