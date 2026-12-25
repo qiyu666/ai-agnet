@@ -6,14 +6,13 @@ import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.GzipInputStream
 
 /** A rootfs that proot can boot into, stored under <filesDir>/roots/. */
 data class InstalledRoot(
@@ -140,18 +139,20 @@ class RootfsManager(private val context: Context) {
     private fun openDecompressed(input: InputStream, ext: String): InputStream = when (ext) {
         "xz" -> XZCompressorInputStream(input)
         "bz2" -> BZip2CompressorInputStream(input)
-        else -> GzipInputStream(input)
+        else -> GzipCompressorInputStream(input)
     }
 
     private fun extractTar(input: InputStream, ext: String, dest: File) {
         dest.parentFile?.mkdirs()
         openDecompressed(input, ext).use { decompressed ->
             TarArchiveInputStream(decompressed).use { tar ->
-                var entry: TarArchiveEntry? = tar.nextEntry
-                while (entry != null) {
+                var next = tar.nextEntry
+                while (next != null) {
+                    val entry = next
                     val out = File(dest, entry.name)
-                    if (out.canonicalFile.startsWith(dest.canonicalFile) == false) {
-                        entry = tar.nextEntry
+                    val canon = runCatching { out.canonicalFile }.getOrNull()
+                    if (canon != null && !canon.path.startsWith(dest.canonicalFile.path)) {
+                        next = tar.nextEntry
                         continue
                     }
                     when {
@@ -170,7 +171,7 @@ class RootfsManager(private val context: Context) {
                             }
                         }
                     }
-                    entry = tar.nextEntry
+                    next = tar.nextEntry
                 }
             }
         }
