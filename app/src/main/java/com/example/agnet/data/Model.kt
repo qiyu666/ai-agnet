@@ -37,7 +37,7 @@ data class LlmConfig(
     val maxTokens: Int = 4096,
     val systemPrompt: String = "",
     val maxIterations: Int = 12,
-    val timeoutSec: Int = 300
+    val timeoutSec: Int = 300,
     val contextLength: Int = 0,
     val maxOutput: Int = 0
 ) {

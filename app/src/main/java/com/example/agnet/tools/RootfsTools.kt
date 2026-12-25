@@ -57,11 +57,11 @@ class RootfsManager(private val context: Context) {
     fun ensureBundledAlpine(): InstalledRoot? {
         val target = rootPath("alpine-aarch64")
         if (target.exists()) return InstalledRoot("alpine-aarch64", "Alpine", "aarch64", target.absolutePath, dirSize(target), true)
+        val src = context.assets.open("roots/alpine-aarch64.tar.gz")
         return runCatching {
-            val is = context.assets.open("roots/alpine-aarch64.tar.gz")
-            is.use { extractTar(is, "gz", target) }
+            src.use { extractTar(it, "gz", target) }
             InstalledRoot("alpine-aarch64", "Alpine", "aarch64", target.absolutePath, dirSize(target), true)
-        }.onFailure { kotlin.system.println("builtin alpine extract failed: ${it.message}") }.getOrNull()
+        }.getOrNull()
     }
 
     /**
@@ -106,7 +106,7 @@ class RootfsManager(private val context: Context) {
             FileInputStream(tmp).use { extractTar(it, archiveExt, dest) }
             tmp.delete()
             InstalledRoot(target, distro, "auto", dest.absolutePath, dirSize(dest), false)
-        }.onFinally { downloading.set(false) }
+        }.also { downloading.set(false) }
     }
 
     fun delete(root: String): Boolean {
@@ -156,14 +156,18 @@ class RootfsManager(private val context: Context) {
                     }
                     when {
                         entry.isDirectory -> out.mkdirs()
-                        entry.isSymlink -> runCatching {
+                        entry.isSymbolicLink -> runCatching {
                             out.parentFile?.mkdirs()
                             out.delete()
                             createSymlink(out, entry.symlinkName)
                         }
                         else -> {
                             out.parentFile?.mkdirs()
-                            FileOutputStream(out).use { o -> tar.inputStream.copyTo(o) }
+                            FileOutputStream(out).use { o ->
+                                val buf = ByteArray(65536)
+                                var n = tar.read(buf)
+                                while (n > 0) { o.write(buf, 0, n); n = tar.read(buf) }
+                            }
                         }
                     }
                     entry = tar.nextEntry

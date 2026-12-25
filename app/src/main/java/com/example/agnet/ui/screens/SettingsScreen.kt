@@ -225,7 +225,7 @@ fun SettingsScreen(vm: AgentViewModel) {
             // ---- rootfs / proot 发行版管理 ----
             SectionTitle("Rootfs（proot 发行版）")
             Text(
-                "当前默认: " + (vm.activeRootPath.ifBlank { "（无）" } else File(vm.activeRootPath).name),
+                "当前默认: " + (if (vm.activeRootPath.isBlank()) "（无）" else File(vm.activeRootPath).name),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth()

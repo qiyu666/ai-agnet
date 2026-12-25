@@ -91,7 +91,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var rootfsBusy by mutableStateOf(false)
         private set
-    var rootfsProgress by mutableStateOf<Pair<Long, Long>>(0L, 0L)
+    var rootfsProgress by mutableStateOf(0L to 0L)
         private set
     var rootfsMsg by mutableStateOf<String?>(null)
         private set
@@ -233,7 +233,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
             r.fold(
                 onSuccess = { root ->
                     installedRoots = rootfs.listInstalled()
-                    rootfsMsg = "已安装 ${root.name} (${root.dist})"
+                    rootfsMsg = "已安装 ${root.name} (${root.distro})"
                     activateRoot(root.name)
                 },
                 onFailure = { e ->
