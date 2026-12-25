@@ -5,11 +5,14 @@ plugins {
 
 // Load the CI signing keystore (committed) so every build signs with the same key.
 val keystorePropsFile = file("../keystore.properties")
-val ks = java.util.Properties()
-if (keystorePropsFile.exists()) {
-    java.io.File(keystorePropsFile.absolutePath).inputStream().use { ks.load(it) }
-}
-val hasSigningKey = ks.getProperty("keystoreFile") != null
+val ks: Map<String, String> = if (keystorePropsFile.exists()) {
+    keystorePropsFile.readLines().associate { line ->
+        val i = line.indexOf('=')
+        if (i < 0) "" to "" else line.substring(0, i).trim() to line.substring(i + 1).trim()
+    }.filter { it.key.isNotBlank() && !it.key.startsWith("#") }
+} else emptyMap()
+fun ksGet(k: String): String? = ks[k]
+val hasSigningKey = ksGet("keystoreFile") != null
 
 android {
     namespace = "com.example.agnet"
@@ -35,11 +38,11 @@ android {
     signingConfigs {
         if (hasSigningKey) {
             create("ci") {
-                storeFile = rootProject.file(ks.getProperty("keystoreFile"))
-                storePassword = ks.getProperty("storePassword")
-                keyAlias = ks.getProperty("keyAlias")
-                keyPassword = ks.getProperty("keyPassword")
-                storeType = ks.getProperty("storeType") ?: "pkcs12"
+                storeFile = rootProject.file(ksGet("keystoreFile"))
+                storePassword = ksGet("storePassword")
+                keyAlias = ksGet("keyAlias")
+                keyPassword = ksGet("keyPassword")
+                storeType = ksGet("storeType") ?: "pkcs12"
             }
         }
     }
