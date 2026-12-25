@@ -26,8 +26,10 @@ import com.example.agnet.tools.ShellExecutor
 import com.example.agnet.tools.ShellResult
 import com.example.agnet.tools.ToolContext
 import com.example.agnet.tools.ToolRegistry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Single source of truth for the chat session, settings, live tool events and token stats. */
@@ -44,15 +46,29 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        // Make sure the bundled Alpine rootfs is available, and point proot at the active root.
-        rootfs.ensureBundledAlpine()
-        val s = prefStore.settings
-        val active = rootfs.listInstalled().firstOrNull { it.name == s.activeRoot }
-            ?: rootfs.listInstalled().firstOrNull()
-        if (active != null && s.prootRootfs.isBlank()) {
-            settings = s.copy(prootRootfs = active.path, activeRoot = active.name)
-            prefStore.settings = settings
-            prefStore.save()
+        // Point proot at an already-installed root without touching the network / heavy I/O on the
+        // main thread. Any failure is swallowed so startup can never crash.
+        runCatching {
+            val s = prefStore.settings
+            val active = rootfs.listInstalled().firstOrNull { it.name == s.activeRoot }
+                ?: rootfs.listInstalled().firstOrNull()
+            if (active != null && s.prootRootfs.isBlank()) {
+                settings = s.copy(prootRootfs = active.path, activeRoot = active.name)
+                prefStore.settings = settings
+                prefStore.save()
+            }
+        }
+        // Extract the bundled Alpine rootfs in the background so first launch is smooth and safe.
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { rootfs.ensureBundledAlpine() }
+                installedRoots = rootfs.listInstalled()
+                if (r != null && settings.prootRootfs.isBlank()) {
+                    updateSettings(settings.copy(prootRootfs = r.path, activeRoot = r.name))
+                }
+            } catch (_: Throwable) {
+                // never let rootfs setup take the app down
+            }
         }
     }
 
@@ -87,7 +103,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Rootfs state: installed list, in-progress download progress and status text. */
-    var installedRoots by mutableStateOf(rootfs.listInstalled())
+    var installedRoots by mutableStateOf<List<InstalledRoot>>(emptyList())
         private set
     var rootfsBusy by mutableStateOf(false)
         private set

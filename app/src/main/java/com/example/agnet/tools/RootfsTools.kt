@@ -56,9 +56,11 @@ class RootfsManager(private val context: Context) {
     fun ensureBundledAlpine(): InstalledRoot? {
         val target = rootPath("alpine-aarch64")
         if (target.exists()) return InstalledRoot("alpine-aarch64", "Alpine", "aarch64", target.absolutePath, dirSize(target), true)
-        val src = context.assets.open("roots/alpine-aarch64.tar.gz")
+        // The asset open is inside the guard so a missing/corrupt asset can never crash the caller.
         return runCatching {
-            src.use { extractTar(it, "gz", target) }
+            context.assets.open("roots/alpine-aarch64.tar.gz").use { src ->
+                extractTar(src, "gz", target)
+            }
             InstalledRoot("alpine-aarch64", "Alpine", "aarch64", target.absolutePath, dirSize(target), true)
         }.getOrNull()
     }
