@@ -159,7 +159,7 @@ class RootfsManager(private val context: Context) {
                         entry.isSymbolicLink -> runCatching {
                             out.parentFile?.mkdirs()
                             out.delete()
-                            createSymlink(out, entry.symlinkName)
+                            createSymlink(out, entry.linkName)
                         }
                         else -> {
                             out.parentFile?.mkdirs()
