@@ -40,7 +40,7 @@ data class LlmConfig(
     val timeoutSec: Int = 300
 ) {
     companion object {
-        const val DEFAULT_SYSTEM = """
+        val DEFAULT_SYSTEM = """
             You are Agnet, a capable on-device agent. You can call tools to read / write / delete files,
             run shell commands inside a proot terminal, search, use the clipboard, and count tokens.
             - Plan first, act with tools, verify results, then summarise.

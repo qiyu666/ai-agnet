@@ -159,7 +159,7 @@ class OpenAiClient : LlmClient {
     private fun trimSlash(s: String) = s.trimEnd('/')
 
     /** Accumulates streamed tool-call fragments keyed by their index. */
-    private inner class ToolCallAccumulator {
+    private class ToolCallAccumulator {
         private data class Partial(
             var id: String = "",
             var name: String = "",

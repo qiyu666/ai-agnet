@@ -103,6 +103,7 @@ object FileTools {
         override val name = "list_dir"
         override val description = "列目录内容，返回名称、类型、大小。默认显示隐藏文件。"
         override val parameters = Schema.obj(
+            required = emptyList(),
             "path" to Schema.string("目录路径，省略=工作目录"),
             "show_hidden" to Schema.bool("是否显示隐藏文件，默认 true")
         )

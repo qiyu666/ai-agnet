@@ -24,7 +24,7 @@ object TokenCounter {
             }
         }
         val cjkTokens = (cjk * 1.3).roundToInt()
-        val latinTokens = (latin / 4).roundToInt()
+        val latinTokens = (latin / 4.0).roundToInt()
         val otherTokens = (other * 0.8).roundToInt()
         return cjkTokens + latinTokens + otherTokens
     }
