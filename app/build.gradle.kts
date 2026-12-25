@@ -4,9 +4,10 @@ plugins {
 }
 
 // Load the CI signing keystore (committed) so every build signs with the same key.
-val keystoreProps = file("../keystore.properties")
-val ks = java.util.Properties().apply {
-    if (keystoreProps.exists()) java.io.File(keystoreProps.absolutePath).inputStream().use { load(it) }
+val keystorePropsFile = file("../keystore.properties")
+val ks = java.util.Properties()
+if (keystorePropsFile.exists()) {
+    java.io.File(keystorePropsFile.absolutePath).inputStream().use { ks.load(it) }
 }
 val hasSigningKey = ks.getProperty("keystoreFile") != null
 
