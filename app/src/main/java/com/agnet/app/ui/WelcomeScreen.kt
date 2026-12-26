@@ -192,7 +192,8 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
                         presetId = provider,
                         baseUrl = baseUrl.trim(),
                         apiKey = apiKey.trim(),
-                        model = model.trim()
+                        model = model.trim(),
+                        addedModels = listOf(model.trim()).filter { it.isNotBlank() }
                     )
                     app.settings.update {
                         it.copy(

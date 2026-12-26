@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
@@ -408,37 +409,86 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
             )
-            val activePresetId = s.activeConfig?.presetId?.ifBlank { s.provider } ?: s.provider
-            val preset = ProviderPreset.byId(activePresetId)
-            if (preset.models.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+            val activeCfg = s.activeConfig
+            val addedModels = activeCfg?.addedModels.orEmpty()
+            Spacer(Modifier.height(12.dp))
+            Text("已添加的模型", color = p.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            if (addedModels.isEmpty()) {
+                Text("还没有添加模型，可在下面手动添加或从接口获取。", color = p.sub, fontSize = 11.sp)
+            } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    preset.models.forEach { m ->
+                    addedModels.forEach { m ->
                         val selected = s.model == m
                         Surface(
-                            onClick = { app.settings.updateActive { it.copy(model = m) } },
+                            onClick = {
+                                app.settings.switchModel(activeCfg?.id ?: s.activeProviderId, m)
+                            },
                             shape = RoundedCornerShape(16.dp),
                             color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel
                         ) {
-                            Text(
-                                text = m,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (selected) p.accent else p.sub
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 10.dp, end = 2.dp)
+                            ) {
+                                Text(
+                                    text = m,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (selected) p.accent else p.sub
+                                )
+                                IconButton(
+                                    onClick = { app.settings.removeModel(m) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "移除",
+                                        tint = p.sub,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
+            var newModel by remember { mutableStateOf("") }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newModel,
+                    onValueChange = { newModel = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("添加模型，如 deepseek-chat", color = p.sub, fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                )
+                Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        if (fetchingModels) return@Button
+                        val m = newModel.trim()
+                        if (m.isNotEmpty()) {
+                            app.settings.addModel(m)
+                            newModel = ""
+                        }
+                    },
+                    enabled = newModel.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("添加", fontSize = 13.sp) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = {
+                        if (fetchingModels) return@OutlinedButton
                         fetchingModels = true
                         modelFetchMsg = null
                         scope.launch {
@@ -448,27 +498,13 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                                     if (list.isEmpty()) {
                                         modelFetchMsg = "接口返回了空列表"
                                     } else {
-                                        modelFetchMsg = "获取到 ${list.size} 个模型"
+                                        modelFetchMsg = "获取到 ${list.size} 个模型，点击即可添加到当前供应商"
                                         val sid = app.settings.settings.value
                                         if (sid.activeProviderId.isNotBlank()) {
                                             app.settings.saveModels(
                                                 sid.activeProviderId,
                                                 list.map { it.id }.take(200)
                                             )
-                                        }
-                                        val cur = sid.model
-                                        val hit = list.firstOrNull { it.id == cur }
-                                        if (hit != null) {
-                                            val ctx = hit.contextTokens ?: 0
-                                            val out = hit.maxOutputTokens ?: 0
-                                            if (ctx > 0 || out > 0) {
-                                                app.settings.updateActive {
-                                                    it.copy(
-                                                        contextTokens = if (ctx > 0) ctx else it.contextTokens,
-                                                        maxOutputTokens = if (out > 0) out else it.maxOutputTokens
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -491,25 +527,30 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     modelList.take(80).forEach { rm ->
+                        val alreadyAdded = addedModels.contains(rm.id)
                         val selected = s.model == rm.id
                         Surface(
                             onClick = {
-                                app.settings.updateActive { cur ->
-                                    val (ctx0, out0) = ModelLimits.lookup(rm.id)
-                                    cur.copy(
-                                        model = rm.id,
-                                        contextTokens = rm.contextTokens
-                                            ?: if (ctx0 > 0) ctx0 else cur.contextTokens,
-                                        maxOutputTokens = rm.maxOutputTokens
-                                            ?: if (out0 > 0) out0 else cur.maxOutputTokens
-                                    )
+                                app.settings.addModel(rm.id)
+                                val (ctx0, out0) = ModelLimits.lookup(rm.id)
+                                val ctx = rm.contextTokens ?: ctx0
+                                val out = rm.maxOutputTokens ?: out0
+                                if (ctx > 0 || out > 0) {
+                                    app.settings.updateActive { cur ->
+                                        cur.copy(
+                                            contextTokens = if (ctx > 0) ctx else cur.contextTokens,
+                                            maxOutputTokens = if (out > 0) out else cur.maxOutputTokens
+                                        )
+                                    }
+                                    contextText = if (ctx > 0) ctx.toString() else contextText
+                                    outputText = if (out > 0) out.toString() else outputText
                                 }
                             },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel
+                            color = if (alreadyAdded) p.accent.copy(alpha = 0.18f) else p.monoPanel
                         ) {
                             Text(
-                                text = rm.id,
+                                text = rm.id + if (alreadyAdded) " ✓" else "",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,

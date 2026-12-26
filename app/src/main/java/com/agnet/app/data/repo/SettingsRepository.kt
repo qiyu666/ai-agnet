@@ -172,7 +172,10 @@ class SettingsRepository(context: Context) {
     fun switchModel(providerId: String, model: String) {
         update { cur ->
             val target = cur.providers.firstOrNull { it.id == providerId } ?: return@update cur
-            val updatedProvider = target.copy(model = model)
+            val updatedProvider = target.copy(
+                model = model,
+                addedModels = (target.addedModels + model).filter { it.isNotBlank() }.distinct()
+            )
             cur.copy(
                 providers = cur.providers.map { if (it.id == providerId) updatedProvider else it },
                 activeProviderId = providerId,
@@ -182,6 +185,42 @@ class SettingsRepository(context: Context) {
                 model = model,
                 contextTokens = target.contextTokens,
                 maxOutputTokens = target.maxOutputTokens
+            )
+        }
+    }
+
+    /** 给当前供应商添加一个模型（同时设为当前模型）。 */
+    fun addModel(model: String) {
+        val m = model.trim()
+        if (m.isEmpty()) return
+        update { cur ->
+            val id = cur.activeProviderId
+            if (id.isBlank()) return@update cur
+            cur.copy(
+                providers = cur.providers.map { p ->
+                    if (p.id == id) p.copy(
+                        addedModels = (p.addedModels + m).distinct(),
+                        model = m
+                    ) else p
+                },
+                model = m
+            )
+        }
+    }
+
+    /** 从当前供应商的模型列表中移除一个模型；如果移除的是当前模型，自动切到剩下的第一个。 */
+    fun removeModel(model: String) {
+        update { cur ->
+            val id = cur.activeProviderId
+            if (id.isBlank()) return@update cur
+            val active = cur.providers.firstOrNull { it.id == id } ?: return@update cur
+            val remaining = active.addedModels.filter { it != model }
+            val newModel = if (active.model == model) remaining.firstOrNull() ?: "" else active.model
+            cur.copy(
+                providers = cur.providers.map { p ->
+                    if (p.id == id) p.copy(addedModels = remaining, model = newModel) else p
+                },
+                model = newModel
             )
         }
     }
@@ -200,7 +239,8 @@ class SettingsRepository(context: Context) {
             presetId = preset.id,
             baseUrl = preset.baseUrl,
             apiKey = "",
-            model = preset.defaultModel
+            model = preset.defaultModel,
+            addedModels = listOf(preset.defaultModel).filter { it.isNotBlank() }
         )
         update {
             it.copy(

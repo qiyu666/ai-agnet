@@ -229,9 +229,10 @@ fun ChatScreen(
                                         val presetModels = ProviderPreset.byId(
                                             cfg.presetId.ifBlank { cfg.id }
                                         ).models
-                                        val models = (cfg.models.ifEmpty { presetModels }).toMutableList().apply {
-                                            if (cfg.model.isNotBlank() && !contains(cfg.model)) add(0, cfg.model)
-                                        }.distinct()
+                                        val added = (cfg.addedModels + cfg.model)
+                                            .filter { it.isNotBlank() }
+                                            .distinct()
+                                        val models = added.ifEmpty { presetModels }
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
