@@ -55,20 +55,33 @@ jobs:
 
       - name: Build debug APK
         run: |
+          set -o pipefail
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --no-daemon 2>&1 | tee gradle-debug.log
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug --no-daemon 2>&1 | tee gradle-debug.log
           fi
 
       - name: Build signed release APK
         if: env.RELEASE_BUILD == 'true'
         run: |
+          set -o pipefail
           if [ -x ./gradlew ]; then
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease --no-daemon 2>&1 | tee gradle-release.log
           else
-            gradle assembleRelease --no-daemon
+            gradle assembleRelease --no-daemon 2>&1 | tee gradle-release.log
           fi
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            gradle-debug.log
+            gradle-release.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
