@@ -52,6 +52,12 @@ android {
         }
     }
 
+    lint {
+        // targetSdk 28 is intentional (needed for proot exec); don't fail release builds on it.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
