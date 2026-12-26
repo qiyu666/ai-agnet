@@ -32,17 +32,22 @@ private fun humanSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun App.wsDir(): File = workspace.apply { mkdirs() }
+/** 可访问的根目录：默认工作区 + 用户设置的工作目录。 */
+private fun App.rootDirs(): List<File> =
+    listOf(workspace, workDir()).map { it.canonicalFile }.distinct()
 
-/** Resolve [path] inside the workspace; throws if it escapes the workspace. */
+/** 当前工作目录（相对路径的基准）。 */
+private fun App.wsDir(): File = workDir().apply { mkdirs() }
+
+/** Resolve [path] inside the allowed roots; throws if it escapes them. */
 private fun App.resolveWs(path: String): File {
-    val ws = wsDir().canonicalFile
+    val roots = rootDirs()
+    val base = wsDir().canonicalFile
     val raw = path.trim().ifEmpty { "." }
-    val target = if (File(raw).isAbsolute) File(raw) else File(ws, raw)
+    val target = if (File(raw).isAbsolute) File(raw) else File(base, raw)
     val canon = target.canonicalFile
-    if (canon.path != ws.path && !canon.path.startsWith(ws.path + File.separator)) {
-        throw IllegalArgumentException("路径超出工作区：$path")
-    }
+    val ok = roots.any { canon.path == it.path || canon.path.startsWith(it.path + File.separator) }
+    if (!ok) throw IllegalArgumentException("路径超出允许的工作目录：$path")
     return canon
 }
 
@@ -180,7 +185,7 @@ class DeleteFileTool(private val app: App) : AgentTool {
         val raw = args.strArg("path").trim()
         if (raw.isBlank() || raw == ".") return@withContext "缺少 path 参数"
         val file = app.resolveWs(raw)
-        if (file == app.wsDir().canonicalFile) return@withContext "不能删除工作区根目录"
+        if (app.rootDirs().any { it == file }) return@withContext "不能删除工作目录根目录"
         if (!file.exists()) return@withContext "不存在：${app.relPath(file)}"
         val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
         if (ok) "已删除 ${app.relPath(file)}" else "删除失败：${app.relPath(file)}"
@@ -297,7 +302,8 @@ class ShellTool(private val app: App) : AgentTool {
     override val name = "execute_shell"
     override val description =
         "在 proot Linux 环境（用户安装的默认 rootfs）中执行 shell 命令，返回退出码、耗时与输出。" +
-            "工作区在该环境中挂载为 /root/workspace 且是默认工作目录，可运行 python3、node、git、gcc、apt/apk 等。" +
+            "工作目录在该环境中挂载为 /root/workspace 且是默认工作目录，可运行 python3、node、git、gcc、apt/apk 等。" +
+            "如果 git 不存在，可以先安装（Alpine: apk add git；Ubuntu: apt-get update && apt-get install -y git）。" +
             "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。"
     override val parameters = mapOf(
         "type" to "object",

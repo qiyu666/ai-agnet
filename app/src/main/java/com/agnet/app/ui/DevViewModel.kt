@@ -160,9 +160,20 @@ class DevViewModel(private val app: App) : ViewModel() {
     fun runCommand() {
         val cmd = _ui.value.command.trim()
         if (cmd.isBlank() || _ui.value.running) return
+        _ui.update { it.copy(command = "") }
+        execute(cmd)
+    }
+
+    /** 供 Git 面板等直接执行一条命令，输出显示在终端区。 */
+    fun runNow(cmd: String) {
+        val c = cmd.trim()
+        if (c.isBlank() || _ui.value.running) return
+        execute(c)
+    }
+
+    private fun execute(cmd: String) {
         _ui.update {
             it.copy(
-                command = "",
                 running = true,
                 output = it.output + TermLine(cmd, "…")
             )
@@ -177,7 +188,7 @@ class DevViewModel(private val app: App) : ViewModel() {
                         "还没有安装 rootfs，请先在上方下载安装一个。" to true
                     else "请先在上方把已安装的 rootfs 设为默认。" to true
                 } else {
-                    val res = Shell.runProot(app, rootfs, app.workspace, cmd, 120)
+                    val res = Shell.runProot(app, rootfs, app.workDir(), cmd, 120)
                     res.render(30000) to (res.exitCode != 0 || res.timedOut)
                 }
             }

@@ -293,7 +293,7 @@ fun AgenticTheme(
 
     val container = lerp(s.primary, s.surface, if (dark) 0.78f else 0.86f)
     val onContainer = if (dark) lerp(s.primary, Color.White, 0.30f) else lerp(s.primary, Color.Black, 0.45f)
-    val onPrimary = if (s.primary.luminance() > 0.5f) s.background else s.onSurface
+    val onPrimary = if (s.primary.luminance() > 0.5f) s.background else Color.White
     val error = palette.danger
     val scheme = if (dark) darkColorScheme() else lightColorScheme()
     val colorScheme = scheme.copy(

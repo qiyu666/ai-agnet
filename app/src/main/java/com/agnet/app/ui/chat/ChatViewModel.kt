@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.agnet.app.App
 import com.agnet.app.api.ApiMsg
 import com.agnet.app.api.Fn
+import com.agnet.app.api.ModelLimits
 import com.agnet.app.api.StreamEvent
 import com.agnet.app.api.ToolCall
 import com.agnet.app.data.MessageEntity
+import com.agnet.app.data.repo.AppSettings
 import com.agnet.app.data.repo.ExtraJson
 import com.agnet.app.data.repo.TcJson
 import com.google.gson.Gson
@@ -39,7 +41,17 @@ data class ChatUiState(
     val streamText: String = "",
     val streamReasoning: String = "",
     val liveTools: List<LiveTool> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    /** 正在压缩上下文（调用模型生成摘要）。 */
+    val isCompressing: Boolean = false,
+    /** 当前会话是否已有生效的摘要。 */
+    val summaryActive: Boolean = false,
+    val summary: String = "",
+    val summaryUntilId: Long = 0L,
+    /** 估算的已用 token 与模型上下文窗口。 */
+    val usedTokens: Int = 0,
+    val budgetTokens: Int = 0,
+    val modeLabel: String = "Agent 模式"
 )
 
 data class ToolNameExtra(val name: String = "")
@@ -61,7 +73,23 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         viewModelScope.launch {
             app.chatRepo.observeMessages(convId).collect { list ->
                 _ui.update { it.copy(messages = list) }
+                refreshStats()
             }
+        }
+        viewModelScope.launch {
+            app.chatRepo.observeConversation(convId).collect { c ->
+                _ui.update {
+                    it.copy(
+                        summaryActive = !c?.summary.isNullOrBlank(),
+                        summary = c?.summary ?: "",
+                        summaryUntilId = c?.summaryUntilId ?: 0L
+                    )
+                }
+                refreshStats()
+            }
+        }
+        viewModelScope.launch {
+            app.settings.settings.collect { refreshStats() }
         }
     }
 
@@ -110,6 +138,14 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         }
     }
 
+    /** 手动压缩上下文：把较早的消息交给模型生成摘要。 */
+    fun compressContext() {
+        if (_ui.value.isStreaming || _ui.value.isCompressing) return
+        startJob {
+            maybeCompress(force = true)
+        }
+    }
+
     fun stop() {
         job?.cancel()
         job = null
@@ -118,7 +154,8 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                 isStreaming = false,
                 streamText = "",
                 streamReasoning = "",
-                liveTools = emptyList()
+                liveTools = emptyList(),
+                isCompressing = false
             )
         }
     }
@@ -133,6 +170,128 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         }
     }
 
+    // ------------------------------------------------------------ stats / compression
+
+    private fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var cjk = 0
+        var other = 0
+        for (ch in text) {
+            if (ch.code >= 0x2E80) cjk++ else other++
+        }
+        return (cjk * 1.0 + other / 3.5).toInt().coerceAtLeast(1)
+    }
+
+    private fun refreshStats() {
+        val s = app.settings.settings.value
+        val cur = _ui.value
+        val context = ModelLimits.guessContext(s.model, s.contextTokens)
+        val active = cur.messages.filter { it.id > cur.summaryUntilId }
+        val used = estimateTokens(s.systemPrompt) + estimateTokens(cur.summary) +
+            active.sumOf { estimateTokens(it.content) + 24 }
+        _ui.update {
+            it.copy(
+                usedTokens = used,
+                budgetTokens = context,
+                modeLabel = if (s.agentMode) "Agent 模式" else "标准模式"
+            )
+        }
+    }
+
+    /**
+     * 把较早的消息压缩成摘要并写入会话。返回 true 表示确实压缩了。
+     * [force] 为 true 时忽略阈值直接压缩（手动触发）。
+     */
+    private suspend fun maybeCompress(force: Boolean): Boolean {
+        val s = app.settings.settings.value
+        val conv = app.chatRepo.conversation(convId) ?: return false
+        val all = app.chatRepo.history(convId).filter { it.id > conv.summaryUntilId }
+        val keep = if (force) 4 else 6
+        if (all.size <= keep) {
+            if (force) _ui.update { it.copy(error = "消息太少，暂不需要压缩") }
+            return false
+        }
+        val context = ModelLimits.guessContext(s.model, s.contextTokens)
+        val reserve = ModelLimits.effectiveMaxOutput(s.maxOutputTokens, s.maxTokens, s.model).coerceAtMost(16000)
+        val threshold = ((context - reserve) * 0.72f).toInt().coerceAtLeast(2000)
+        val used = estimateTokens(s.systemPrompt) + estimateTokens(conv.summary) +
+            all.sumOf { estimateTokens(it.content) + 24 }
+        if (!force && used < threshold) return false
+
+        val toCompress = all.dropLast(keep)
+        val transcript = buildString {
+            toCompress.forEach { m ->
+                val role = when (m.role) {
+                    "user" -> "用户"
+                    "assistant" -> "助手"
+                    else -> "工具"
+                }
+                append("[$role] ")
+                    .append(m.content.replace(Regex("\\s+"), " ").take(1500))
+                    .append('\n')
+            }
+        }
+        val prompt = buildString {
+            append("请把下面的对话压缩成一段简洁、信息完整的中文摘要，用于后续对话继续工作。\n")
+            append("必须保留：用户的明确要求与目标、已经确认的方案、关键事实与数据、关键文件路径/命令/代码位置、已完成与未完成的步骤。\n")
+            append("不要编造未出现的信息，不要输出多余解释，只输出摘要正文（不超过 400 字）。\n\n")
+            if (conv.summary.isNotBlank()) {
+                append("【已有摘要（请合并）】\n").append(conv.summary).append("\n\n")
+            }
+            append("【需要压缩的对话】\n").append(transcript)
+        }
+        _ui.update { it.copy(isCompressing = true, error = null) }
+        return try {
+            val summary = withContext(Dispatchers.IO) {
+                client.complete(
+                    s,
+                    listOf(
+                        ApiMsg(role = "system", content = "你是对话压缩器，只输出摘要正文。"),
+                        ApiMsg(role = "user", content = prompt)
+                    ),
+                    2048
+                )
+            }
+            val text = summary.trim().ifBlank { "（摘要为空，历史消息已被省略）" }
+            app.chatRepo.setSummary(convId, text, toCompress.last().id)
+            _ui.update { it.copy(isCompressing = false) }
+            refreshStats()
+            true
+        } catch (e: CancellationException) {
+            _ui.update { it.copy(isCompressing = false) }
+            throw e
+        } catch (e: Exception) {
+            _ui.update {
+                it.copy(
+                    isCompressing = false,
+                    error = "上下文压缩失败：${e.message ?: e.javaClass.simpleName}"
+                )
+            }
+            false
+        }
+    }
+
+    private suspend fun buildSystemPrompt(s: AppSettings): String {
+        val sb = StringBuilder(s.systemPrompt)
+        if (s.agentMode && s.memoryEnabled) {
+            val memories = app.memoryRepo.all()
+            if (memories.isNotEmpty()) {
+                sb.append("\n\n【长期记忆】以下是你之前记住的信息，请作为背景参考：\n")
+                var budget = 3000
+                for (m in memories) {
+                    val line = "- ${m.content}\n"
+                    if (line.length > budget) {
+                        sb.append("- …（其余记忆省略）\n")
+                        break
+                    }
+                    sb.append(line)
+                    budget -= line.length
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     private fun startJob(block: suspend () -> Unit) {
         job?.cancel()
         job = viewModelScope.launch {
@@ -144,6 +303,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                 _ui.update {
                     it.copy(
                         isStreaming = false,
+                        isCompressing = false,
                         streamText = "",
                         streamReasoning = "",
                         liveTools = emptyList(),
@@ -159,11 +319,22 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         val useTools = s.agentMode && tools.list().isNotEmpty()
         val maxSteps = s.maxAgentSteps.coerceIn(1, 16)
         var gotFinalAnswer = false
+        val maxOut = ModelLimits.effectiveMaxOutput(s.maxOutputTokens, s.maxTokens, s.model)
+        val requestSettings = s.copy(maxTokens = maxOut)
 
         for (step in 1..maxSteps) {
-            val history = app.chatRepo.history(convId)
+            if (s.autoCompress) maybeCompress(force = false)
+
+            val conv = app.chatRepo.conversation(convId)
+            val summary = conv?.summary.orEmpty()
+            val untilId = conv?.summaryUntilId ?: 0L
+            val sysPrompt = buildSystemPrompt(s)
+            val history = app.chatRepo.history(convId).filter { it.id > untilId }
             val apiMessages = buildList {
-                if (s.systemPrompt.isNotBlank()) add(ApiMsg(role = "system", content = s.systemPrompt))
+                if (sysPrompt.isNotBlank()) add(ApiMsg(role = "system", content = sysPrompt))
+                if (summary.isNotBlank()) {
+                    add(ApiMsg(role = "system", content = "【更早对话的摘要】\n$summary"))
+                }
                 history.forEach { m ->
                     when (m.role) {
                         "user" -> add(ApiMsg(role = "user", content = m.content))
@@ -211,7 +382,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
             var finishReason: String? = null
 
             try {
-                client.chatStream(s, apiMessages, if (useTools) tools.list() else null).collect { ev ->
+                client.chatStream(requestSettings, apiMessages, if (useTools) tools.list() else null).collect { ev ->
                     when (ev) {
                         is StreamEvent.Text -> {
                             content.append(ev.text)

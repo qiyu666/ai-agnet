@@ -1,4 +1,4 @@
-# Agentic — 安卓 AI Agent
+# Agentic — 安卓 AI 开发 Agent
 
 一个用 **Kotlin + Jetpack Compose** 写的安卓 AI Agent：界面现代、流式对话、工具调用、多模型、可自定义外观。
 支持任意 **OpenAI 兼容** 接口（OpenAI / DeepSeek / Kimi / 通义千问 / 智谱 / Groq / OpenRouter / Ollama / 自建端点）。
@@ -93,6 +93,15 @@ gradle assembleDebug
 - 4 套主题预设（品牌蓝 / 咖啡 / 石墨 / 森林），每套含浅色与深色种子色，其余 Material 色槽由种子推导
 - 扁平文档流式聊天：用户消息是主题容器色药丸，助手正文直接铺在页面底上，1px 细线做唯一分隔，代码/内容块才升级为带描边的卡片
 - 7 套终端配色（Termius 深蓝 / GitHub 亮 / Dracula / One Dark / Monokai / GitHub 深 / 跟随外观）
+
+
+- **文件管理器**（抽屉 → 文件管理）：浏览工作目录、新建文件/文件夹、重命名、删除；文本编辑保存；图片预览（自动降采样）、音频播放（mp3/wav/m4a 等）、视频播放（mp4/webm 等）
+- **长期记忆**（抽屉 → 长期记忆）：记忆管理页 + AI 工具 `save_memory` / `list_memories` / `delete_memory`，记忆自动注入系统提示词
+- **上下文压缩**：自动（接近上下文窗口时）与手动（聊天菜单「压缩上下文」）把旧消息总结为摘要；顶部显示 token 估算/窗口；摘要对备份导入导出兼容
+- **工作目录**：设置里可自定义绝对路径（默认 `filesDir/workspace`），文件工具/终端/文件管理器共用
+- **模型能力**：设置里「获取模型列表」按钮（输入 Base URL + API Key 后可用）通过 `GET /models` 拉取模型；「自动检测上限」/模型元数据填上下文窗口与最大输出 token，并用于 max_tokens 与自动压缩判断
+- **Git 面板**（工作区页）：初始化、状态、暂存全部、提交、日志、一键安装 git（在 rootfs 内执行）
+- **界面**：侧边抽屉（类似 DSH Go）：新建对话、对话列表、文件管理、终端/Linux、长期记忆、设置；首页汉堡菜单打开
 
 ## ⚠️ 说明
 

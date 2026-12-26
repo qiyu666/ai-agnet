@@ -9,7 +9,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.agnet.app.data.ConversationEntity
+import com.agnet.app.data.MemoryEntity
 import com.agnet.app.data.MessageEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +23,9 @@ interface ConversationDao {
 
     @Query("SELECT * FROM conversations WHERE id = :id")
     fun observeOne(id: String): Flow<ConversationEntity?>
+
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    suspend fun get(id: String): ConversationEntity?
 
     @Query("SELECT title FROM conversations WHERE id = :id")
     fun observeTitle(id: String): Flow<String?>
@@ -32,6 +38,9 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET updatedAt = :ts WHERE id = :id")
     suspend fun touch(id: String, ts: Long)
+
+    @Query("UPDATE conversations SET summary = :summary, summaryUntilId = :untilId, updatedAt = :ts WHERE id = :id")
+    suspend fun setSummary(id: String, summary: String, untilId: Long, ts: Long)
 
     @Delete
     suspend fun delete(conv: ConversationEntity)
@@ -76,25 +85,64 @@ interface MessageDao {
     suspend fun allMessages(): List<MessageEntity>
 }
 
+@Dao
+interface MemoryDao {
+    @Query("SELECT * FROM memories ORDER BY id DESC")
+    fun observeAll(): Flow<List<MemoryEntity>>
+
+    @Query("SELECT * FROM memories ORDER BY id ASC")
+    suspend fun all(): List<MemoryEntity>
+
+    @Insert
+    suspend fun insert(m: MemoryEntity): Long
+
+    @Query("UPDATE memories SET content = :content WHERE id = :id")
+    suspend fun update(id: Long, content: String)
+
+    @Query("DELETE FROM memories WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM memories")
+    suspend fun clear()
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE conversations ADD COLUMN summaryUntilId INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `memories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_memories_createdAt` ON `memories` (`createdAt`)")
+    }
+}
+
 @Database(
-    entities = [ConversationEntity::class, MessageEntity::class],
-    version = 1,
+    entities = [ConversationEntity::class, MessageEntity::class, MemoryEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun conversations(): ConversationDao
     abstract fun messages(): MessageDao
+    abstract fun memories(): MemoryDao
 
     companion object {
-        data class Holder(val db: AppDatabase, val convDao: ConversationDao, val msgDao: MessageDao)
+        data class Holder(
+            val db: AppDatabase,
+            val convDao: ConversationDao,
+            val msgDao: MessageDao,
+            val memoryDao: MemoryDao
+        )
 
         fun build(context: Context): Holder {
             val db = Room.databaseBuilder(
                 context,
                 AppDatabase::class.java,
                 "agentic.db"
-            ).build()
-            return Holder(db, db.conversations(), db.messages())
+            ).addMigrations(MIGRATION_1_2).build()
+            return Holder(db, db.conversations(), db.messages(), db.memories())
         }
     }
 }

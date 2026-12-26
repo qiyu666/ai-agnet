@@ -64,3 +64,10 @@ data class DeltaToolCall(
 )
 
 data class DeltaFn(val name: String? = null, val arguments: String? = null)
+
+/** /models 接口返回的一个模型（带可选的上下文/输出上限元数据）。 */
+data class RemoteModel(
+    val id: String,
+    val contextTokens: Int? = null,
+    val maxOutputTokens: Int? = null
+)

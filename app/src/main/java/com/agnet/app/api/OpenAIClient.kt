@@ -5,8 +5,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -46,6 +48,97 @@ class OpenAIClient {
     fun endpoint(baseUrl: String): String {
         val b = baseUrl.trim().trimEnd('/')
         return if (b.endsWith("/chat/completions")) b else "$b/chat/completions"
+    }
+
+    fun modelsEndpoint(baseUrl: String): String {
+        val b = baseUrl.trim().trimEnd('/')
+        return if (b.endsWith("/models")) b else "$b/models"
+    }
+
+    /** GET {baseUrl}/models，兼容 OpenAI 格式与常见的 context_length 元数据字段。 */
+    suspend fun listModels(settings: AppSettings): List<RemoteModel> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(modelsEndpoint(settings.baseUrl))
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("获取模型列表失败（HTTP ${resp.code}）：${errorMessage(raw)}")
+            }
+            val obj = runCatching { gson.fromJson(raw, JsonObject::class.java) }.getOrNull()
+                ?: throw IOException("响应不是合法的 JSON")
+            val arr = obj.getAsJsonArray("data") ?: obj.getAsJsonArray("models")
+                ?: return@use emptyList<RemoteModel>()
+            val out = mutableListOf<RemoteModel>()
+            for (el in arr) {
+                val o = runCatching { el.asJsonObject }.getOrNull() ?: continue
+                val id = o.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: o.get("name")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: continue
+                val ctx = optInt(o, "context_length", "max_context_length", "context_window", "max_input_tokens", "input_token_limit")
+                    ?: optNested(o, "top_provider", "context_length")
+                val outp = optInt(o, "max_completion_tokens", "max_output_tokens", "output_token_limit")
+                    ?: optNested(o, "top_provider", "max_completion_tokens")
+                out.add(RemoteModel(id, ctx, outp))
+            }
+            out.sortedBy { it.id }
+        }
+    }
+
+    /** 非流式一次性补全（用于上下文压缩摘要）。返回拼接后的文本。 */
+    suspend fun complete(
+        settings: AppSettings,
+        messages: List<ApiMsg>,
+        maxOutputTokens: Int = 2048
+    ): String = withContext(Dispatchers.IO) {
+        val body = ChatRequest(
+            model = settings.model,
+            messages = messages,
+            temperature = 0.2,
+            topP = null,
+            maxTokens = maxOutputTokens.coerceIn(64, 16000),
+            stream = false,
+            tools = null,
+            toolChoice = null
+        )
+        val request = Request.Builder()
+            .url(endpoint(settings.baseUrl))
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .header("Content-Type", "application/json")
+            .post(gson.toJson(body).toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("请求失败（HTTP ${resp.code}）：${errorMessage(raw)}")
+            }
+            val chunk = runCatching { gson.fromJson(raw, Chunk::class.java) }.getOrNull()
+                ?: throw IOException("无法解析响应：${raw.take(200)}")
+            val sb = StringBuilder()
+            for (c in chunk.choices) {
+                sb.append(c.message.content ?: "")
+            }
+            sb.toString().trim()
+        }
+    }
+
+    private fun optInt(o: JsonObject, vararg keys: String): Int? {
+        for (k in keys) {
+            val e = o.get(k) ?: continue
+            if (!e.isJsonPrimitive) continue
+            val p = e.asJsonPrimitive
+            if (p.isNumber) return runCatching { p.asInt }.getOrNull()
+            if (p.isString) return p.asString.toIntOrNull()
+        }
+        return null
+    }
+
+    private fun optNested(o: JsonObject, objKey: String, key: String): Int? {
+        val sub = o.get(objKey)?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return optInt(sub, key)
     }
 
     fun chatStream(

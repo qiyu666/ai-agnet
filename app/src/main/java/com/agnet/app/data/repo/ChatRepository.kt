@@ -59,6 +59,14 @@ class ChatRepository(
     /** All messages of a conversation (used to build API history). */
     suspend fun history(cid: String): List<MessageEntity> = msgDao.all(cid)
 
+    suspend fun conversation(id: String): ConversationEntity? = convDao.get(id)
+
+    suspend fun observeConversation(id: String) = convDao.observeOne(id)
+
+    /** Save a context-compression summary covering messages with id <= [untilId]. */
+    suspend fun setSummary(cid: String, summary: String, untilId: Long) =
+        convDao.setSummary(cid, summary, untilId, System.currentTimeMillis())
+
     suspend fun lastUser(cid: String): MessageEntity? = msgDao.lastUser(cid)
 
     /** Delete a message; if it carries tool calls, remove the tool rows it spawned too. */
@@ -89,6 +97,8 @@ class ChatRepository(
             co.addProperty("title", c.title)
             co.addProperty("createdAt", c.createdAt)
             co.addProperty("updatedAt", c.updatedAt)
+            co.addProperty("summary", c.summary)
+            co.addProperty("summaryUntilId", c.summaryUntilId)
             val ma = JsonArray()
             for (m in msgDao.all(c.id)) {
                 val mo = JsonObject()
@@ -122,7 +132,9 @@ class ChatRepository(
             val title = co.get("title")?.asString ?: "导入对话"
             val createdAt = co.get("createdAt")?.asLong ?: System.currentTimeMillis()
             val updatedAt = co.get("updatedAt")?.asLong ?: createdAt
-            convDao.insert(ConversationEntity(id, title, createdAt, updatedAt))
+            val summary = co.get("summary")?.asString ?: ""
+            val summaryUntilId = co.get("summaryUntilId")?.asLong ?: 0L
+            convDao.insert(ConversationEntity(id, title, createdAt, updatedAt, summary, summaryUntilId))
             val ma = co.getAsJsonArray("messages")
             if (ma != null) {
                 for (j in 0 until ma.size()) {

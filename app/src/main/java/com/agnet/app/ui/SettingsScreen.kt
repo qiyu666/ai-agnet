@@ -36,6 +36,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -64,7 +66,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agnet.app.App
+import com.agnet.app.api.ModelLimits
 import com.agnet.app.api.ProviderPreset
+import com.agnet.app.api.RemoteModel
 import com.agnet.app.ui.theme.LocalPalette
 import com.agnet.app.ui.theme.TerminalThemes
 import com.agnet.app.ui.theme.ThemePresets
@@ -85,6 +89,15 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
     var tokensText by remember(s.maxTokens) { mutableStateOf(s.maxTokens.toString()) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var fetchingModels by remember { mutableStateOf(false) }
+    var modelList by remember { mutableStateOf<List<RemoteModel>>(emptyList()) }
+    var modelFetchMsg by remember { mutableStateOf<String?>(null) }
+    var contextText by remember(s.contextTokens) {
+        mutableStateOf(if (s.contextTokens > 0) s.contextTokens.toString() else "")
+    }
+    var outputText by remember(s.maxOutputTokens) {
+        mutableStateOf(if (s.maxOutputTokens > 0) s.maxOutputTokens.toString() else "")
+    }
 
     Scaffold(
         containerColor = p.bg,
@@ -208,6 +221,151 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             }
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = {
+                            if (fetchingModels) return@Button
+                            fetchingModels = true
+                            modelFetchMsg = null
+                            scope.launch {
+                                runCatching { app.llm().listModels(app.settings.settings.value) }
+                                    .onSuccess { list ->
+                                        modelList = list
+                                        if (list.isEmpty()) {
+                                            modelFetchMsg = "接口返回了空列表"
+                                        } else {
+                                            modelFetchMsg = "获取到 ${list.size} 个模型，点一下即可选择"
+                                            val cur = app.settings.settings.value.model
+                                            val hit = list.firstOrNull { it.id == cur }
+                                            if (hit != null) {
+                                                val ctx = hit.contextTokens ?: 0
+                                                val out = hit.maxOutputTokens ?: 0
+                                                if (ctx > 0 || out > 0) {
+                                                    app.settings.update {
+                                                        it.copy(
+                                                            contextTokens = if (ctx > 0) ctx else it.contextTokens,
+                                                            maxOutputTokens = if (out > 0) out else it.maxOutputTokens
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .onFailure { modelFetchMsg = "获取失败：${it.message}" }
+                                fetchingModels = false
+                            }
+                        },
+                        enabled = s.baseUrl.isNotBlank() && s.apiKey.isNotBlank() && !fetchingModels,
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text(if (fetchingModels) "获取中…" else "获取模型列表", fontSize = 13.sp) }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        modelFetchMsg ?: "输入 Base URL 和 API Key 后点此获取",
+                        color = p.sub,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (modelList.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        modelList.take(80).forEach { rm ->
+                            val selected = s.model == rm.id
+                            Surface(
+                                onClick = {
+                                    app.settings.update { cur ->
+                                        val (ctx0, out0) = ModelLimits.lookup(rm.id)
+                                        cur.copy(
+                                            model = rm.id,
+                                            contextTokens = rm.contextTokens
+                                                ?: if (ctx0 > 0) ctx0 else cur.contextTokens,
+                                            maxOutputTokens = rm.maxOutputTokens
+                                                ?: if (out0 > 0) out0 else cur.maxOutputTokens
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+                                border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                            ) {
+                                Text(
+                                    text = rm.id,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (selected) p.accent else p.sub
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("模型 token 上限", color = p.text, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = contextText,
+                        onValueChange = { v ->
+                            val digits = v.filter { it.isDigit() }
+                            contextText = digits
+                            digits.toIntOrNull()?.let { n ->
+                                app.settings.update { it.copy(contextTokens = n) }
+                            }
+                        },
+                        label = { Text("上下文（输入）") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = LocalTextStyle.current.copy(
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                    OutlinedTextField(
+                        value = outputText,
+                        onValueChange = { v ->
+                            val digits = v.filter { it.isDigit() }
+                            outputText = digits
+                            digits.toIntOrNull()?.let { n ->
+                                app.settings.update { it.copy(maxOutputTokens = n) }
+                            }
+                        },
+                        label = { Text("最大输出") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = LocalTextStyle.current.copy(
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        val model = app.settings.settings.value.model
+                        val hit = modelList.firstOrNull { it.id == model }
+                        val (ctx0, out0) = ModelLimits.lookup(model)
+                        val ctx = hit?.contextTokens ?: (if (ctx0 > 0) ctx0 else 0)
+                        val out = hit?.maxOutputTokens ?: (if (out0 > 0) out0 else 0)
+                        app.settings.update { it.copy(contextTokens = ctx, maxOutputTokens = out) }
+                        contextText = if (ctx > 0) ctx.toString() else ""
+                        outputText = if (out > 0) out.toString() else ""
+                        modelFetchMsg = if (ctx > 0 || out > 0) "已检测：上下文 $ctx / 输出 $out"
+                        else "未知模型上限，请手动填写"
+                    }) { Text("自动检测上限", fontSize = 12.sp) }
+                    Text(
+                        "上下文用于自动压缩判断；最大输出会限制每次请求的 max_tokens。",
+                        color = p.sub,
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -336,6 +494,59 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 )
+            }
+
+            SectionLabel("上下文与记忆")
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动压缩上下文", color = p.text, fontSize = 13.5.sp)
+                        Text(
+                            "对话接近上下文窗口时，自动把较早消息总结为摘要",
+                            color = p.sub,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = s.autoCompress,
+                        onCheckedChange = { v -> app.settings.update { it.copy(autoCompress = v) } }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("启用长期记忆", color = p.text, fontSize = 13.5.sp)
+                        Text(
+                            "把记忆注入系统提示词，允许 AI 用 save_memory 等工具读写",
+                            color = p.sub,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = s.memoryEnabled,
+                        onCheckedChange = { v -> app.settings.update { it.copy(memoryEnabled = v) } }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = s.workDir,
+                    onValueChange = { v -> app.settings.update { it.copy(workDir = v) } },
+                    label = { Text("工作目录（绝对路径；留空=默认工作区）") },
+                    supportingText = {
+                        Text(
+                            "默认：${app.workspace.absolutePath}；在 proot 中挂载为 /root/workspace",
+                            fontSize = 10.5.sp
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { app.settings.update { it.copy(workDir = "") } }) {
+                        Text("恢复默认工作目录", fontSize = 12.sp)
+                    }
+                }
             }
 
             SectionLabel("外观")

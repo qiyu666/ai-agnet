@@ -46,7 +46,11 @@ class ToolRegistry(private val app: App) {
         MakeDirTool(app),
         SearchFilesTool(app),
         ShellTool(app),
-        ListRootsTool(app)
+        ListRootsTool(app),
+        // 长期记忆
+        SaveMemoryTool(app),
+        ListMemoriesTool(app),
+        DeleteMemoryTool(app)
     )
 
     fun list(): List<ApiTool> = all.map {

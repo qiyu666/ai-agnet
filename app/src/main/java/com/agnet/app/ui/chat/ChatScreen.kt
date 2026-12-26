@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -170,7 +171,7 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (settings.agentMode) "Agent 模式" else "标准模式",
+                            text = "${ui.modeLabel} · ${fmtTokens(ui.usedTokens)}/${fmtTokens(ui.budgetTokens)}",
                             fontSize = 10.sp,
                             color = p.sub
                         )
@@ -206,6 +207,13 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("压缩上下文（生成摘要）") },
+                            onClick = {
+                                menuOpen = false
+                                vm.compressContext()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("删除对话", color = p.danger) },
                             onClick = {
                                 menuOpen = false
@@ -232,6 +240,27 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (ui.summaryActive) {
+                item(key = "summary") {
+                    SummaryBanner(summary = ui.summary)
+                }
+            }
+            if (ui.isCompressing) {
+                item(key = "compressing") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 2.dp,
+                            color = p.accent
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在压缩上下文…", color = p.sub, fontSize = 11.sp)
+                    }
+                }
+            }
             if (ui.messages.isEmpty() && !ui.isStreaming) {
                 item(key = "empty") {
                     EmptyState(agentMode = settings.agentMode, onSuggestion = { vm.send(it) })
@@ -866,6 +895,54 @@ private fun InputBar(
     }
 }
 
+@Composable
+private fun SummaryBanner(summary: String) {
+    val p = LocalPalette.current
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.monoPanel)
+            .border(1.dp, p.hairline, RoundedCornerShape(12.dp))
+            .clickable { expanded = !expanded }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.Summarize,
+                contentDescription = null,
+                tint = p.accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "较早的对话已压缩为摘要",
+                color = p.sub,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = p.sub,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            Text(summary, color = p.text, fontSize = 12.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+private fun fmtTokens(n: Int): String = when {
+    n <= 0 -> "0"
+    n >= 1_000_000 -> String.format("%.1fM", n / 1_000_000.0)
+    n >= 1000 -> String.format("%.1fk", n / 1000.0)
+    else -> n.toString()
+}
+
 private fun toolDisplayName(name: String): String = when (name) {
     "calculator" -> "计算器"
     "get_current_time" -> "当前时间"
@@ -880,6 +957,9 @@ private fun toolDisplayName(name: String): String = when (name) {
     "search_files" -> "搜索文件"
     "execute_shell" -> "终端"
     "list_roots" -> "查看 rootfs"
+    "save_memory" -> "保存记忆"
+    "list_memories" -> "查看记忆"
+    "delete_memory" -> "删除记忆"
     else -> name
 }
 

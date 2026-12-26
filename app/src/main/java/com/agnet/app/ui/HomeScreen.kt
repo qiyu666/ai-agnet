@@ -25,7 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
@@ -65,7 +68,10 @@ fun HomeScreen(
     app: App,
     onOpenChat: (String) -> Unit,
     onSettings: () -> Unit,
-    onOpenDev: () -> Unit
+    onOpenDev: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenDrawer: () -> Unit
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -112,10 +118,13 @@ fun HomeScreen(
                     .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "菜单", tint = p.text)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(
                             "Agentic",
-                            fontSize = 26.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             color = p.text
                         )
@@ -135,9 +144,6 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    IconButton(onClick = onOpenDev) {
-                        Icon(Icons.Rounded.Terminal, contentDescription = "工作区", tint = p.sub)
                     }
                     IconButton(onClick = {
                         searchOpen = !searchOpen
@@ -161,6 +167,14 @@ fun HomeScreen(
                             DropdownMenuItem(
                                 text = { Text("工作区 / Linux 环境") },
                                 onClick = { menuOpen = false; onOpenDev() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("文件管理") },
+                                onClick = { menuOpen = false; onOpenFiles() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("长期记忆") },
+                                onClick = { menuOpen = false; onOpenMemory() }
                             )
                             DropdownMenuItem(
                                 text = { Text("导出备份") },

@@ -47,7 +47,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +118,7 @@ fun DevScreen(app: App, onBack: () -> Unit) {
             item { RootfsCard(ui, vm) }
             item { InstallCard(ui, vm) }
             item { CommandCard(ui, vm) }
+            item { GitCard(ui, vm) }
             if (ui.output.isNotEmpty()) {
                 items(ui.output) { line -> OutputCard(line, term) }
             }
@@ -379,6 +382,80 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) { Text("清屏", fontSize = 12.sp) }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GitCard(ui: DevUiState, vm: DevViewModel) {
+    val p = LocalPalette.current
+    var message by remember { mutableStateOf("") }
+    CardBox {
+        SectionTitle("Git")
+        Spacer(Modifier.height(4.dp))
+        Hint("在默认 rootfs 中操作当前工作目录（/root/workspace）。没装 git 就先点「安装 git」。")
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GitAction("安装 git", !ui.running) {
+                vm.runNow(
+                    "command -v git >/dev/null 2>&1 && echo 'git 已安装' || " +
+                        "(apk add --no-cache git 2>/dev/null || (apt-get update -y && apt-get install -y git))"
+                )
+            }
+            GitAction("初始化", !ui.running) { vm.runNow("git init") }
+            GitAction("状态", !ui.running) { vm.runNow("git status -sb") }
+            GitAction("暂存全部", !ui.running) { vm.runNow("git add -A") }
+            GitAction("日志", !ui.running) { vm.runNow("git log --oneline -15") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = message,
+                onValueChange = { message = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("提交说明，如：init project", color = p.sub, fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(22.dp),
+                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp)
+            )
+            Spacer(Modifier.size(8.dp))
+            TextButton(
+                onClick = {
+                    val msg = message.trim()
+                    if (msg.isNotEmpty() && !ui.running) {
+                        val safe = msg.replace("'", "'\\''")
+                        vm.runNow(
+                            "git add -A && git -c user.name=Agentic -c user.email=agentic@local commit -m '$safe'"
+                        )
+                        message = ""
+                    }
+                },
+                enabled = message.isNotBlank() && !ui.running
+            ) { Text("提交", fontSize = 13.sp) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GitAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(20.dp),
+        color = p.bg,
+        border = BorderStroke(1.dp, p.border)
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            fontSize = 12.sp,
+            color = if (enabled) p.text else p.sub
+        )
     }
 }
 
