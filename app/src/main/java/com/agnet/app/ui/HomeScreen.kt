@@ -58,6 +58,7 @@ import com.agnet.app.ui.theme.LocalPalette
 import java.util.UUID
 import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     app: App,

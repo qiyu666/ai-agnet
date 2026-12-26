@@ -371,7 +371,7 @@ private fun EmptyState(agentMode: Boolean, onSuggestion: (String) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SuggestionFlow(onSuggestion: (String) -> Unit) {
     val p = LocalPalette.current

@@ -56,7 +56,7 @@ import com.agnet.app.App
 import com.agnet.app.api.ProviderPreset
 import com.agnet.app.ui.theme.LocalPalette
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun WelcomeScreen(app: App, onDone: () -> Unit) {
     val p = LocalPalette.current
