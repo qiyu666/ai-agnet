@@ -19,6 +19,14 @@ class ToolRegistry(
      * so the agent loop can show them to the model and continue.
      */
     suspend fun execute(call: ToolCall, ctx: ToolContext): ToolResult {
+        // PLAN (read-only) mode: refuse any mutating tool so the agent can only analyse.
+        if (ctx.readOnly && MUTATING.contains(call.name)) {
+            return ToolResult(
+                call.id, call.name,
+                "PLAN 模式（只读）：已拦截写/执行操作 ${call.name}。请改用只读工具进行分析；如需实际修改请切换到 AUTO 模式。",
+                true
+            )
+        }
         val tool = byName[call.name]
             ?: return ToolResult(call.id, call.name, "未知工具: ${call.name}。可用: ${names().joinToString()}", true)
         return try {
@@ -35,6 +43,12 @@ class ToolRegistry(
     }
 
     companion object {
+        /** Tools that mutate state; all refused under PLAN (read-only) mode. */
+        val MUTATING: Set<String> = setOf(
+            "write_file", "delete_file", "move_file", "make_dir",
+            "execute_shell", "clipboard_set"
+        )
+
         fun defaultTools(): List<Tool> = listOf(
             FileTools.read, FileTools.write, FileTools.delete, FileTools.list,
             FileTools.move, FileTools.mkdir,

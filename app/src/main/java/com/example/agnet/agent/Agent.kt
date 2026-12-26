@@ -44,8 +44,11 @@ class Agent(
         onUsage: (promptTokens: Int, completionTokens: Int) -> Unit = { _, _ -> }
     ): String {
         val maxIter = config.maxIterations.coerceIn(1, 50)
+        val threshold = if (config.contextLength > 0) config.contextLength
+        else ctx.settings.compressThreshold.coerceIn(2000, 200_000)
 
         for (iter in 1..maxIter) {
+            autoCompress(history, threshold, onEvent)
             val promptTokens = TokenCounter.estimate(history)
             val response = try {
                 llm.chat(history, registry.specs(), config) { delta ->
@@ -98,5 +101,39 @@ class Agent(
         val msg = "已达最大迭代次数（$maxIter），停止。"
         onEvent(AgentEvent.Error(msg))
         return "⚠ $msg"
+    }
+
+    /**
+     * When [history] exceeds [threshold] tokens, collapse the older user/assistant turns into a
+     * compact digest and keep only the recent tail, so long coding sessions stay within budget.
+     * Deterministic (no extra LLM call) and mutates [history] in place.
+     */
+    private fun autoCompress(
+        history: MutableList<ChatMessage>,
+        threshold: Int,
+        onEvent: (AgentEvent) -> Unit
+    ) {
+        if (TokenCounter.estimate(history) <= threshold) return
+        // Keep the first message (system, if any) and the most recent turns intact.
+        val keepRecent = 8
+        if (history.size <= keepRecent + 1) return
+        val lo = 1
+        val hi = history.size - keepRecent
+        if (hi - lo < 4) return
+        val dropped = history.subList(lo, hi)
+        val digest = buildString {
+            append("（早期对话已压缩，保留以下要点；完整内容如需可重新读取文件）")
+            var n = 0
+            for (m in dropped) {
+                if (m.role == Role.USER && m.content.isNotBlank()) {
+                    append("\n· ").append(m.content.take(90).replace("\n", " "))
+                    n++
+                }
+            }
+            if (n == 0) append("\n· （早前 ${dropped.size} 条消息被折叠）")
+        }
+        history.removeRange(lo, hi)
+        history.add(lo, ChatMessage(Role.USER, digest))
+        onEvent(AgentEvent.Note("上下文超过 ${threshold} token，已自动压缩早期 ${dropped.size} 条"))
     }
 }

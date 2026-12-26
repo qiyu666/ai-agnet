@@ -3,6 +3,14 @@ package com.example.agnet.data
 /** Chat message role, aligned with OpenAI-style API. */
 enum class Role { SYSTEM, USER, ASSISTANT, TOOL }
 
+/**
+ * Agent execution modes.
+ *  - [AUTO]: full permissions, all tools allowed.
+ *  - [PLAN]: read-only planning; mutating tools (write/delete/move/mkdir/shell/clipboard-set)
+ *    are intercepted at the registry layer and refused.
+ */
+enum class AgentMode { AUTO, PLAN }
+
 /** One message in the conversation. */
 data class ChatMessage(
     val role: Role,
@@ -63,6 +71,8 @@ data class UserSettings(
     val activeRoot: String = "alpine-aarch64",
     val mirror: String = "tuna",
     val autoApproveShell: Boolean = false,
+    val agentMode: String = AgentMode.AUTO.name,
+    val compressThreshold: Int = 24000,
     val maxToolOutputChars: Int = 20_000,
     val logVerbose: Boolean = true
 )

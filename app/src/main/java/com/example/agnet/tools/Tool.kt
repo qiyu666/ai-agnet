@@ -13,7 +13,8 @@ data class ToolOutput(
 /** Shared runtime context passed to every tool invocation. */
 data class ToolContext(
     val settings: UserSettings,
-    val appContext: android.content.Context
+    val appContext: android.content.Context,
+    val readOnly: Boolean = false
 ) {
     val workDir: String get() = settings.workDir.ifBlank {
         appContext.getExternalFilesDir(null)?.absolutePath ?: appContext.filesDir.absolutePath

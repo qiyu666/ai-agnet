@@ -1,5 +1,7 @@
 package com.example.agnet.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,7 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.agnet.data.AgentMode
 import com.example.agnet.data.TokenCounter
+import com.example.agnet.ui.MarkdownText
 import com.example.agnet.viewmodel.AgentViewModel
 import com.example.agnet.viewmodel.UiMessage
 
@@ -77,6 +81,24 @@ fun ChatScreen(vm: AgentViewModel) {
                 }
             },
             actions = {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (vm.agentMode == AgentMode.PLAN)
+                        MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.clickable {
+                        vm.setMode(if (vm.agentMode == AgentMode.PLAN) AgentMode.AUTO else AgentMode.PLAN)
+                    }
+                ) {
+                    Text(
+                        if (vm.agentMode == AgentMode.PLAN) "PLAN 只读" else "AUTO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (vm.agentMode == AgentMode.PLAN)
+                            MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
                 Text(
                     "≈${vm.currentTokenEstimate()} tok",
                     style = MaterialTheme.typography.labelSmall,
@@ -226,11 +248,10 @@ private fun MessageBubble(m: UiMessage) {
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Text(
+                MarkdownText(
                     m.text,
                     modifier = Modifier.padding(10.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -253,12 +274,12 @@ private fun StreamingBubble(text: String) {
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
-            Text(
-                text + "▌",
-                modifier = Modifier.padding(10.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp
-            )
+            Column(Modifier.padding(10.dp)) {
+                MarkdownText(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (text.isNotEmpty()) {
+                    Text("▌", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+                }
+            }
         }
     }
 }

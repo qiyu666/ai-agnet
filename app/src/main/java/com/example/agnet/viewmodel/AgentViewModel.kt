@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agnet.agent.Agent
 import com.example.agnet.agent.AgentEvent
+import com.example.agnet.data.AgentMode
 import com.example.agnet.data.ChatMessage
 import com.example.agnet.data.PrefStore
 import com.example.agnet.data.Role
@@ -112,6 +113,12 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     var rootfsMsg by mutableStateOf<String?>(null)
         private set
 
+    /** Current execution mode (AUTO / PLAN). PLAN intercepts all mutating tools. */
+    var agentMode by mutableStateOf(
+        runCatching { AgentMode.valueOf(settings.agentMode) }.getOrDefault(AgentMode.AUTO)
+    )
+        private set
+
     private var job: Job? = null
 
     /** Effective working directory: configured path, else app-specific external dir. */
@@ -121,7 +128,14 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
                 ?: getApplication<Application>().filesDir.absolutePath
         }
 
-    private fun toolCtx() = ToolContext(settings, getApplication())
+    private fun toolCtx() = ToolContext(settings, getApplication(), readOnly = agentMode == AgentMode.PLAN)
+
+    /** Switch between AUTO (full) and PLAN (read-only) modes; persists the choice. */
+    fun setMode(mode: AgentMode) {
+        agentMode = mode
+        val s = settings
+        if (s.agentMode != mode.name) updateSettings(s.copy(agentMode = mode.name))
+    }
 
     fun updateSettings(new: UserSettings) {
         settings = new
