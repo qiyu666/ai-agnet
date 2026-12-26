@@ -331,6 +331,7 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
     val p = LocalPalette.current
@@ -409,6 +410,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TermBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
