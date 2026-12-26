@@ -65,8 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agnet.app.App
 import com.agnet.app.api.ProviderPreset
-import com.agnet.app.ui.theme.Accents
 import com.agnet.app.ui.theme.LocalPalette
+import com.agnet.app.ui.theme.TerminalThemes
+import com.agnet.app.ui.theme.ThemePresets
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -131,14 +132,14 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                                 }
                             },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
                         ) {
                             Text(
                                 text = preset.name,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 fontSize = 12.5.sp,
-                                color = if (selected) p.accent.start else p.sub,
+                                color = if (selected) p.accent else p.sub,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
                         }
@@ -194,15 +195,15 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             Surface(
                                 onClick = { app.settings.update { it.copy(model = m) } },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.bg,
-                                border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+                                color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+                                border = BorderStroke(1.dp, if (selected) p.accent else p.border)
                             ) {
                                 Text(
                                     text = m,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = if (selected) p.accent.start else p.sub
+                                    color = if (selected) p.accent else p.sub
                                 )
                             }
                         }
@@ -277,7 +278,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     Icon(
                         Icons.Rounded.Psychology,
                         contentDescription = null,
-                        tint = p.accent.start,
+                        tint = p.accent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
@@ -348,51 +349,89 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         Surface(
                             onClick = { app.settings.update { it.copy(theme = id) } },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
                         ) {
                             Text(
                                 text = label,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                 fontSize = 12.5.sp,
-                                color = if (selected) p.accent.start else p.sub,
+                                color = if (selected) p.accent else p.sub,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("强调色", color = p.text, fontSize = 13.sp)
+                Text("主题预设", color = p.text, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Accents.all.forEach { accent ->
-                        val selected = s.accent == accent.id
+                    ThemePresets.ALL.forEach { preset ->
+                        val selected = s.accent == preset.id
+                        val (swatchPrimary, swatchBg) =
+                            if (s.theme == "light") preset.preview(dark = false)
+                            else preset.preview(dark = true)
                         Surface(
-                            onClick = { app.settings.update { it.copy(accent = accent.id) } },
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+                            onClick = { app.settings.update { it.copy(accent = preset.id) } },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) p.accent.copy(alpha = 0.10f) else p.card,
+                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Box(
                                     Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(accent.start, accent.end)))
-                                )
-                                Spacer(Modifier.width(6.dp))
+                                        .size(22.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(swatchBg)
+                                        .border(1.dp, p.border, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(12.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(swatchPrimary)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    accent.name,
-                                    fontSize = 12.sp,
-                                    color = if (selected) p.accent.start else p.sub
+                                    preset.name,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) p.accent else p.text
                                 )
                             }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("终端配色", color = p.text, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TerminalThemes.ALL.forEach { tt ->
+                        val selected = s.terminalTheme == tt.id
+                        Surface(
+                            onClick = { app.settings.update { it.copy(terminalTheme = tt.id) } },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                        ) {
+                            Text(
+                                text = tt.name,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                fontSize = 12.sp,
+                                color = if (selected) p.accent else p.sub,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
                         }
                     }
                 }
@@ -425,7 +464,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
 
             SectionLabel("关于")
             CardBox {
-                Text("Agentic 1.0.0", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Agentic 1.1.0", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "一个轻量的安卓 AI Agent：支持任意 OpenAI 兼容端点、流式回复、" +
@@ -480,7 +519,7 @@ private fun SectionLabel(text: String) {
     val p = LocalPalette.current
     Text(
         text = text,
-        color = p.accent.start,
+        color = p.accent,
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.sp,
@@ -516,7 +555,7 @@ private fun ParamSlider(
             Text(label, color = p.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
             Text(
                 valueText,
-                color = p.accent.start,
+                color = p.accent,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
             )
@@ -526,8 +565,8 @@ private fun ParamSlider(
             onValueChange = onChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = p.accent.start,
-                activeTrackColor = p.accent.start,
+                thumbColor = p.accent,
+                activeTrackColor = p.accent,
                 inactiveTrackColor = p.border
             )
         )

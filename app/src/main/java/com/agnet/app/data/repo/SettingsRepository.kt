@@ -38,8 +38,11 @@ data class AppSettings(
     val activeRoot: String = "",
     /** Optional SearXNG instance for the web_search tool, e.g. https://searx.be */
     val searxngUrl: String = "https://searx.be",
-    val theme: String = "dark",   // system | light | dark
-    val accent: String = "violet" // violet | blue | cyan | green | orange | pink
+    val theme: String = "dark",     // system | light | dark
+    /** 外观预设：default | coffee | graphite | forest（aicode 风格的 4 套主题） */
+    val accent: String = "default",
+    /** 终端配色：termius_dark | github_light | dracula | one_dark | monokai | github_dark | follow_app */
+    val terminalTheme: String = "termius_dark"
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 }

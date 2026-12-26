@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         val app = application as App
         setContent {
             val settings by app.settings.settings.collectAsState()
-            AgenticTheme(themeMode = settings.theme, accentId = settings.accent) {
+            AgenticTheme(themeMode = settings.theme, presetId = settings.accent) {
                 AppRoot(app)
             }
         }

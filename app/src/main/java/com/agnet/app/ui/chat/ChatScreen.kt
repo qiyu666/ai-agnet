@@ -418,19 +418,14 @@ private fun MessageRow(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 300.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 18.dp, topEnd = 18.dp,
-                                bottomStart = 18.dp, bottomEnd = 6.dp
-                            )
-                        )
-                        .background(Brush.linearGradient(p.bubble))
+                        .widthIn(max = 320.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.userPill)
                         .combinedClickable(onClick = {}, onLongClick = onLongPress)
                 ) {
                     Text(
                         text = msg.content,
-                        color = Color.White,
+                        color = p.onUserPill,
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -525,7 +520,7 @@ private fun ReasoningPanel(reasoning: String, defaultExpanded: Boolean, live: Bo
             Icon(
                 Icons.Rounded.Psychology,
                 contentDescription = null,
-                tint = p.accent.start,
+                tint = p.accent,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(Modifier.width(6.dp))
@@ -577,13 +572,13 @@ private fun ToolCallsPanel(calls: List<TcJson>, all: List<MessageEntity>) {
                     Icon(
                         Icons.Rounded.Build,
                         contentDescription = null,
-                        tint = p.accent.start,
+                        tint = p.accent,
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
                         toolDisplayName(call.name),
-                        color = p.accent.start,
+                        color = p.accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -638,13 +633,13 @@ private fun StreamingRow(ui: ChatUiState) {
                             Icon(
                                 Icons.Rounded.Build,
                                 contentDescription = null,
-                                tint = p.accent.start,
+                                tint = p.accent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 toolDisplayName(t.name),
-                                color = p.accent.start,
+                                color = p.accent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -653,7 +648,7 @@ private fun StreamingRow(ui: ChatUiState) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(11.dp),
                                     strokeWidth = 1.5.dp,
-                                    color = p.accent.start
+                                    color = p.accent
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text("执行中…", color = p.sub, fontSize = 11.sp)
@@ -813,7 +808,7 @@ private fun InputBar(
                 Icon(
                     imageVector = if (listening) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                     contentDescription = "语音输入",
-                    tint = if (listening) p.accent.start else p.sub
+                    tint = if (listening) p.accent else p.sub
                 )
             }
             OutlinedTextField(
@@ -826,11 +821,11 @@ private fun InputBar(
                 textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 21.sp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = p.accent.start.copy(alpha = 0.7f),
+                    focusedBorderColor = p.accent.copy(alpha = 0.7f),
                     unfocusedBorderColor = p.border,
                     focusedContainerColor = p.card,
                     unfocusedContainerColor = p.card,
-                    cursorColor = p.accent.start,
+                    cursorColor = p.accent,
                     focusedTextColor = p.text,
                     unfocusedTextColor = p.text
                 )
@@ -842,7 +837,7 @@ private fun InputBar(
                 modifier = Modifier.size(48.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = p.accent.end,
+                    containerColor = p.accent,
                     contentColor = Color.White,
                     disabledContainerColor = p.border,
                     disabledContentColor = p.sub
@@ -862,7 +857,7 @@ private fun InputBar(
                 CircularProgressIndicator(
                     modifier = Modifier.size(12.dp),
                     strokeWidth = 2.dp,
-                    color = p.accent.start
+                    color = p.accent
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("正在聆听…", color = p.sub, fontSize = 11.sp)

@@ -98,7 +98,7 @@ fun HomeScreen(
                         onOpenChat(id)
                     }
                 },
-                containerColor = p.accent.end,
+                containerColor = p.accent,
                 contentColor = Color.White,
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("新建对话", fontWeight = FontWeight.Medium) }
@@ -212,7 +212,7 @@ fun HomeScreen(
                         Icon(
                             Icons.Rounded.ChatBubbleOutline,
                             contentDescription = null,
-                            tint = p.accent.start,
+                            tint = p.accent,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -357,13 +357,13 @@ private fun ConversationRow(
             Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(p.accent.end.copy(alpha = 0.18f)),
+                .background(p.accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 Icons.Rounded.ChatBubbleOutline,
                 contentDescription = null,
-                tint = p.accent.start,
+                tint = p.accent,
                 modifier = Modifier.size(18.dp)
             )
         }

@@ -63,6 +63,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.agnet.app.App
 import com.agnet.app.dev.RootfsPresets
 import com.agnet.app.ui.theme.LocalPalette
+import com.agnet.app.ui.theme.TerminalTheme
+import com.agnet.app.ui.theme.TerminalThemes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,7 +74,9 @@ fun DevScreen(app: App, onBack: () -> Unit) {
         factory = viewModelFactory { initializer { DevViewModel(app) } }
     )
     val ui by vm.ui.collectAsState()
+    val s by app.settings.settings.collectAsState()
     val p = LocalPalette.current
+    val term = TerminalThemes.byId(s.terminalTheme)
     val listState = rememberLazyListState()
 
     LaunchedEffect(ui.output.size, ui.running) {
@@ -113,7 +117,7 @@ fun DevScreen(app: App, onBack: () -> Unit) {
             item { InstallCard(ui, vm) }
             item { CommandCard(ui, vm) }
             if (ui.output.isNotEmpty()) {
-                items(ui.output) { line -> OutputCard(line) }
+                items(ui.output) { line -> OutputCard(line, term) }
             }
             item { Spacer(Modifier.height(8.dp)) }
         }
@@ -181,11 +185,11 @@ private fun RootfsCard(ui: DevUiState, vm: DevViewModel) {
                                 Spacer(Modifier.size(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = p.accent.end.copy(alpha = 0.25f)
+                                    color = p.accent.copy(alpha = 0.25f)
                                 ) {
                                     Text(
                                         "默认",
-                                        color = p.accent.start,
+                                        color = p.accent,
                                         fontSize = 10.sp,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
@@ -263,7 +267,7 @@ private fun InstallCard(ui: DevUiState, vm: DevViewModel) {
                 enabled = !ui.installing,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = p.accent.end,
+                    containerColor = p.accent,
                     contentColor = Color.White,
                     disabledContainerColor = p.border,
                     disabledContentColor = p.sub
@@ -280,13 +284,13 @@ private fun InstallCard(ui: DevUiState, vm: DevViewModel) {
                 LinearProgressIndicator(
                     progress = { prog },
                     modifier = Modifier.fillMaxWidth(),
-                    color = p.accent.start,
+                    color = p.accent,
                     trackColor = p.border
                 )
             } else {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = p.accent.start,
+                    color = p.accent,
                     trackColor = p.border
                 )
             }
@@ -308,14 +312,14 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.bg,
-        border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+        color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
+        border = BorderStroke(1.dp, if (selected) p.accent else p.border)
     ) {
         Text(
             text = label,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp,
-            color = if (selected) p.accent.start else p.sub,
+            color = if (selected) p.accent else p.sub,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
     }
@@ -347,7 +351,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
                 modifier = Modifier.size(46.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = p.accent.end,
+                    containerColor = p.accent,
                     contentColor = Color.White,
                     disabledContainerColor = p.border,
                     disabledContentColor = p.sub
@@ -379,23 +383,28 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
 }
 
 @Composable
-private fun OutputCard(line: TermLine) {
+private fun OutputCard(line: TermLine, term: TerminalTheme) {
     val p = LocalPalette.current
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(p.codeBg)
+            .background(term.background)
             .border(1.dp, p.border, RoundedCornerShape(14.dp))
             .padding(10.dp)
     ) {
         line.command?.let {
-            Text("$ $it", color = p.accent.start, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            Text(
+                text = "λ $it",
+                color = term.cursor,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
             Spacer(Modifier.height(4.dp))
         }
         Text(
             text = line.text,
-            color = if (line.failed) p.danger else p.text,
+            color = if (line.failed) p.danger else term.foreground,
             fontSize = 11.5.sp,
             lineHeight = 17.sp,
             fontFamily = FontFamily.Monospace

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -262,7 +264,7 @@ fun MarkdownText(
             if (index > 0) Spacer(Modifier.height(8.dp))
             when (block) {
                 is MdBlock.Heading -> Text(
-                    text = inlineMarkdown(block.text, p.text, p.accent.start, p.codeBg),
+                    text = inlineMarkdown(block.text, p.text, p.accent, p.codeBg),
                     fontSize = when (block.level) {
                         1 -> 20.sp; 2 -> 18.sp; 3 -> 16.sp; 4 -> 15.sp; else -> 14.sp
                     },
@@ -271,7 +273,7 @@ fun MarkdownText(
                     lineHeight = 26.sp
                 )
                 is MdBlock.Para -> Text(
-                    text = inlineMarkdown(block.text, p.text, p.accent.start, p.codeBg),
+                    text = inlineMarkdown(block.text, p.text, p.accent, p.codeBg),
                     fontSize = fontSize,
                     color = p.text,
                     lineHeight = fontSize * 1.55f
@@ -279,10 +281,10 @@ fun MarkdownText(
                 is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     block.items.forEach { item ->
                         Row {
-                            Text("•", color = p.accent.start, fontSize = fontSize)
+                            Text("•", color = p.accent, fontSize = fontSize)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = inlineMarkdown(item, p.text, p.accent.start, p.codeBg),
+                                text = inlineMarkdown(item, p.text, p.accent, p.codeBg),
                                 fontSize = fontSize,
                                 color = p.text,
                                 lineHeight = fontSize * 1.5f,
@@ -294,10 +296,10 @@ fun MarkdownText(
                 is MdBlock.Numbered -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     block.items.forEachIndexed { idx, item ->
                         Row {
-                            Text("${idx + 1}.", color = p.accent.start, fontSize = fontSize)
+                            Text("${idx + 1}.", color = p.accent, fontSize = fontSize)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = inlineMarkdown(item, p.text, p.accent.start, p.codeBg),
+                                text = inlineMarkdown(item, p.text, p.accent, p.codeBg),
                                 fontSize = fontSize,
                                 color = p.text,
                                 lineHeight = fontSize * 1.5f,
@@ -312,11 +314,11 @@ fun MarkdownText(
                             .width(3.dp)
                             .height(22.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(p.accent.start.copy(alpha = 0.7f))
+                            .background(p.accent.copy(alpha = 0.7f))
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = inlineMarkdown(block.text, p.sub, p.accent.start, p.codeBg),
+                        text = inlineMarkdown(block.text, p.sub, p.accent, p.codeBg),
                         fontSize = fontSize * 0.95f,
                         color = p.sub,
                         lineHeight = fontSize * 1.5f,
@@ -347,17 +349,19 @@ private fun CodeBlock(lang: String, code: String) {
             copied = false
         }
     }
+    // aicode 风格内容卡：卡片底 + 1px 细线 + 等宽头部 + 复制文字按钮
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(p.codeBg)
-            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.card)
+            .border(1.dp, p.hairline, RoundedCornerShape(10.dp))
     ) {
         Row(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp),
+                .heightIn(min = 36.dp)
+                .padding(start = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -367,29 +371,45 @@ private fun CodeBlock(lang: String, code: String) {
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = {
-                    clipboard.setText(AnnotatedString(code))
-                    copied = true
-                },
-                modifier = Modifier.size(34.dp)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        clipboard.setText(AnnotatedString(code))
+                        copied = true
+                    }
+                    .heightIn(min = 32.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = "复制代码",
                     tint = if (copied) p.good else p.sub,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = if (copied) "已复制" else "复制",
+                    fontSize = 11.sp,
+                    color = p.sub
                 )
             }
         }
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.hairline))
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
+                .background(p.codeBg)
+                .horizontalScroll(rememberScrollState())
+        ) {
             Text(
                 text = code,
                 color = p.text,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.5.sp,
                 lineHeight = 19.sp,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp)
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)
             )
         }
     }
@@ -415,7 +435,7 @@ fun TypingDots(modifier: Modifier = Modifier) {
                     .padding(horizontal = 2.5.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(p.accent.start.copy(alpha = alpha))
+                    .background(p.accent.copy(alpha = alpha))
             )
         }
     }

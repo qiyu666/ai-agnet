@@ -130,14 +130,14 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
                             model = preset.defaultModel
                         },
                         shape = RoundedCornerShape(20.dp),
-                        color = if (selected) p.accent.end.copy(alpha = 0.22f) else p.card,
-                        border = BorderStroke(1.dp, if (selected) p.accent.start else p.border)
+                        color = if (selected) p.accent.copy(alpha = 0.22f) else p.card,
+                        border = BorderStroke(1.dp, if (selected) p.accent else p.border)
                     ) {
                         Text(
                             text = preset.name,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             fontSize = 12.5.sp,
-                            color = if (selected) p.accent.start else p.sub,
+                            color = if (selected) p.accent else p.sub,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
@@ -200,7 +200,7 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = p.accent.end,
+                    containerColor = p.accent,
                     contentColor = Color.White,
                     disabledContainerColor = p.border,
                     disabledContentColor = p.sub
@@ -236,10 +236,10 @@ private fun RowScope.FeatureItem(icon: ImageVector, title: String, subtitle: Str
             Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(11.dp))
-                .background(p.accent.end.copy(alpha = 0.18f)),
+                .background(p.accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = p.accent.start, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.height(6.dp))
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.text)

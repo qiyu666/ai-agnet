@@ -22,7 +22,7 @@
 - **多模型预设**：OpenAI、DeepSeek、Kimi、通义千问、智谱、Groq、OpenRouter、Ollama、自定义 Base URL
 - **深度思考**：显示 `reasoning_content`（DeepSeek R1 等）
 - **语音输入**：调用系统语音识别（中文）
-- **外观**：浅色 / 深色 / 跟随系统，6 种强调色，边到边界面
+- **外观**：融合 jieapi/aicode 的设计语言 —— 4 套主题预设（品牌蓝 / 咖啡 / 石墨 / 森林，浅深双模式）、扁平文档流式聊天（用户药丸、1px 细线分隔、代码内容卡）、7 套终端配色（Termius / GitHub / Dracula / One Dark / Monokai 等），边到边界面
 - **可调参数**：temperature、top_p、最大 Token、系统提示词、最大代理步数
 - **隐私**：API Key 与对话只保存在本机（Room + 本地 JSON），不经过任何第三方服务器
 
@@ -86,6 +86,13 @@ gradle assembleDebug
 2. 在设置里可在 **Agent 模式 / 标准模式** 间切换（Agent 模式会调用工具）。
 3. 设置页可改 Base URL、模型、temperature / top_p / 最大 Token、系统提示词、外观与 SearXNG 实例。
 4. 联网搜索默认使用 `https://searx.be`；公共实例常限流，建议自建 SearXNG 并在设置里填写（需要开启 JSON 输出）。
+
+## 🎨 界面设计
+
+外观部分融合了 [jieapi/AiCode](https://github.com/jieapi/AiCode)（MIT）的设计语言，但没有照搬其实现：
+- 4 套主题预设（品牌蓝 / 咖啡 / 石墨 / 森林），每套含浅色与深色种子色，其余 Material 色槽由种子推导
+- 扁平文档流式聊天：用户消息是主题容器色药丸，助手正文直接铺在页面底上，1px 细线做唯一分隔，代码/内容块才升级为带描边的卡片
+- 7 套终端配色（Termius 深蓝 / GitHub 亮 / Dracula / One Dark / Monokai / GitHub 深 / 跟随外观）
 
 ## ⚠️ 说明
 
