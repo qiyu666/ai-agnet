@@ -17,7 +17,7 @@
 - **AI 编程 / 工作区**（内置 proot，arm64）：
   - 文件工具：`list_dir`、`read_file`、`write_file`、`delete_file`、`move_file`、`make_dir`、`search_files`（限定在应用工作区）
   - 终端：`execute_shell` 在用户安装的 rootfs 里以 `proot -0` 执行命令（python3/node/gcc/git/apt/apk…），工作区挂载到 `/root/workspace`
-  - `list_roots` 查看已安装 rootfs；首页「终端」按钮进入**工作区**页：下载 Alpine / Ubuntu / Arch rootfs（清华/阿里镜像或自定义 URL）、设为默认、删除、内置终端
+  - `list_roots` 查看已安装 rootfs；首页「终端」按钮进入**工作区**页：下载 Alpine / Ubuntu / Arch rootfs（清华/阿里镜像或自定义 URL）、设为默认、删除、内置 PTY 交互式终端（持久 shell：目录/环境/历史保留，输出实时流式，⌃C / 重启）
   - rootfs 由用户自行下载（Alpine 约 4MB、Ubuntu 约 30MB、Arch 约 830MB），解压到应用私有目录
 - **多模型预设**：OpenAI、DeepSeek、Kimi、通义千问、智谱、Groq、OpenRouter、Ollama、自定义 Base URL
 - **深度思考**：显示 `reasoning_content`（DeepSeek R1 等）
