@@ -1,0 +1,91 @@
+# Agentic — 安卓 AI Agent
+
+一个用 **Kotlin + Jetpack Compose** 写的安卓 AI Agent：界面现代、流式对话、工具调用、多模型、可自定义外观。
+支持任意 **OpenAI 兼容** 接口（OpenAI / DeepSeek / Kimi / 通义千问 / 智谱 / Groq / OpenRouter / Ollama / 自建端点）。
+
+## ✨ 功能
+
+- **流式对话**：SSE 逐字输出，可随时停止
+- **Markdown 渲染**：标题、列表、引用、表格结构、行内样式，代码块带语言标签与一键复制
+- **多对话管理**：新建 / 重命名 / 删除 / 搜索 / 导出与导入 JSON 备份
+- **Agent 模式**（function calling 多步循环）：
+  - `calculator` 计算器（四则、括号、乘方、sqrt/sin/cos/log 等）
+  - `get_current_time` 当前时间（可指定时区）
+  - `web_search` 联网搜索（SearXNG）
+  - `read_url` 读取网页正文
+  - 工具调用过程以卡片展示，折叠式「深度思考」面板
+- **多模型预设**：OpenAI、DeepSeek、Kimi、通义千问、智谱、Groq、OpenRouter、Ollama、自定义 Base URL
+- **深度思考**：显示 `reasoning_content`（DeepSeek R1 等）
+- **语音输入**：调用系统语音识别（中文）
+- **外观**：浅色 / 深色 / 跟随系统，6 种强调色，边到边界面
+- **可调参数**：temperature、top_p、最大 Token、系统提示词、最大代理步数
+- **隐私**：API Key 与对话只保存在本机（Room + 本地 JSON），不经过任何第三方服务器
+
+## 🚀 构建 APK（GitHub Actions）
+
+1. 在 GitHub 新建仓库，把本项目推到 `main`（或 `master`）分支。
+2. 推送后 **Actions → Build APK** 自动开始（也可在 Actions 页手动 Run workflow）。
+3. 构建完成后，在运行详情页底部 **Artifacts** 下载 `Agentic-APK`：
+   - `app-debug.apk`：调试签名，可直接安装测试；
+   - 如果配置了签名 Secrets，还会多一个已签名的 release 包。
+
+### 可选：正式签名（Secrets）
+
+在本机生成 keystore：
+
+```bash
+keytool -genkeypair -v -keystore release.jks -alias agentic -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 release.jks > release.b64   # macOS 用 base64 -i release.jks -o release.b64
+```
+
+在仓库 **Settings → Secrets and variables → Actions** 添加：
+
+| Secret | 内容 |
+| --- | --- |
+| `KEYSTORE_BASE64` | `release.b64` 的全文 |
+| `KEYSTORE_PASSWORD` | keystore 密码 |
+| `KEY_ALIAS` | `agentic` |
+| `KEY_PASSWORD` | key 密码 |
+
+之后 workflow 会自动构建并上传已签名的 release APK。
+
+### 本地构建（可选）
+
+需要 JDK 17 与 Android SDK 34，然后在 `local.properties` 里写 `sdk.dir=/path/to/android-sdk`，执行：
+
+```bash
+./gradlew assembleDebug
+```
+
+## 📱 使用
+
+1. 安装并打开 App → 选择模型服务（如 DeepSeek）→ 填 API Key → **开始使用**。
+2. 在设置里可在 **Agent 模式 / 标准模式** 间切换（Agent 模式会调用工具）。
+3. 设置页可改 Base URL、模型、temperature / top_p / 最大 Token、系统提示词、外观与 SearXNG 实例。
+4. 联网搜索默认使用 `https://searx.be`；公共实例常限流，建议自建 SearXNG 并在设置里填写（需要开启 JSON 输出）。
+
+## ⚠️ 说明
+
+- 「最大 Token」默认 **10,000,000**，表示不显式限制：大于 999,999 时请求不会携带 `max_tokens`（多数服务会拒绝超大值），实际上限由模型决定；想硬性限制可改成如 4096。
+- 部分推理模型不支持工具调用（如 deepseek-reasoner），此时请关闭 Agent 模式或换模型。
+- 语音输入依赖系统语音服务，部分设备可能不支持中文识别。
+- 网络权限、录音权限在首次使用时请求；`usesCleartextTraffic` 已开启以便连接局域网 Ollama。
+
+## 🗂 项目结构
+
+```
+app/src/main/java/com/agnet/app/
+├── App.kt                  # Application：数据库、仓库、客户端
+├── MainActivity.kt         # 入口与页面路由
+├── api/                    # OpenAI 兼容客户端（SSE 流式 + 非流式兜底）、DTO、模型预设
+├── agent/Tools.kt          # 工具：计算器/时间/搜索/读网页
+├── data/                   # Room 实体/DAO、对话仓库、设置仓库
+└── ui/
+    ├── theme/Theme.kt      # 配色、强调色、主题
+    ├── Markdown.kt         # 自研 Markdown 解析与渲染、代码块
+    ├── chat/               # ChatScreen / ChatViewModel（Agent 循环）
+    ├── HomeScreen.kt       # 对话列表、搜索、备份
+    ├── SettingsScreen.kt   # 全部设置
+    ├── WelcomeScreen.kt    # 首次配置引导
+    └── Backup.kt           # 导入导出
+```
