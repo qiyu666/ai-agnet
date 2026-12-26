@@ -132,8 +132,7 @@ class Agent(
             }
             if (n == 0) append("\n· （早前 ${dropped.size} 条消息被折叠）")
         }
-        history.removeRange(lo, hi)
-        history.add(lo, ChatMessage(Role.USER, digest))
-        onEvent(AgentEvent.Note("上下文超过 ${threshold} token，已自动压缩早期 ${dropped.size} 条"))
+        repeat(hi - lo) { history.removeAt(lo) }
+        history.add(lo, ChatMessage(Role.USER, digest))        onEvent(AgentEvent.Note("上下文超过 ${threshold} token，已自动压缩早期 ${dropped.size} 条"))
     }
 }
