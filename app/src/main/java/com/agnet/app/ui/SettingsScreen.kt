@@ -284,7 +284,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("启用工具调用", color = p.text, fontSize = 13.5.sp)
                         Text(
-                            "计算器 · 当前时间 · 联网搜索 · 读取网页",
+                            "编程 · 终端 · 计算 · 搜索 · 读网页",
                             color = p.sub,
                             fontSize = 11.sp
                         )
