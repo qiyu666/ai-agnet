@@ -1,5 +1,6 @@
 package com.agnet.app.agent
 
+import com.agnet.app.App
 import com.agnet.app.api.ApiFn
 import com.agnet.app.api.ApiTool
 import com.agnet.app.data.repo.SettingsRepository
@@ -24,7 +25,7 @@ interface AgentTool {
 }
 
 /** Registry exposed to the model as OpenAI function tools. */
-class ToolRegistry(private val settings: SettingsRepository) {
+class ToolRegistry(private val app: App) {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -34,8 +35,18 @@ class ToolRegistry(private val settings: SettingsRepository) {
     private val all: List<AgentTool> = listOf(
         CalculatorTool(),
         TimeTool(),
-        WebSearchTool(settings, http),
-        ReadUrlTool(http)
+        WebSearchTool(app.settings, http),
+        ReadUrlTool(http),
+        // AI 编程：工作区文件 + proot 终端 + rootfs
+        ListDirTool(app),
+        ReadFileTool(app),
+        WriteFileTool(app),
+        DeleteFileTool(app),
+        MoveFileTool(app),
+        MakeDirTool(app),
+        SearchFilesTool(app),
+        ShellTool(app),
+        ListRootsTool(app)
     )
 
     fun list(): List<ApiTool> = all.map {

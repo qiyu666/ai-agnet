@@ -14,6 +14,11 @@
   - `web_search` 联网搜索（SearXNG）
   - `read_url` 读取网页正文
   - 工具调用过程以卡片展示，折叠式「深度思考」面板
+- **AI 编程 / 工作区**（内置 proot，arm64）：
+  - 文件工具：`list_dir`、`read_file`、`write_file`、`delete_file`、`move_file`、`make_dir`、`search_files`（限定在应用工作区）
+  - 终端：`execute_shell` 在用户安装的 rootfs 里以 `proot -0` 执行命令（python3/node/gcc/git/apt/apk…），工作区挂载到 `/root/workspace`
+  - `list_roots` 查看已安装 rootfs；首页「终端」按钮进入**工作区**页：下载 Alpine / Ubuntu / Arch rootfs（清华/阿里镜像或自定义 URL）、设为默认、删除、内置终端
+  - rootfs 由用户自行下载（Alpine 约 4MB、Ubuntu 约 30MB、Arch 约 830MB），解压到应用私有目录
 - **多模型预设**：OpenAI、DeepSeek、Kimi、通义千问、智谱、Groq、OpenRouter、Ollama、自定义 Base URL
 - **深度思考**：显示 `reasoning_content`（DeepSeek R1 等）
 - **语音输入**：调用系统语音识别（中文）
@@ -82,6 +87,9 @@ gradle assembleDebug
 
 ## ⚠️ 说明
 
+- **AI 编程 / proot 需要 arm64 设备**（APK 内置 `arm64-v8a` 的 proot，其余 ABI 不打包）；`targetSdk` 设为 28 是为了允许在应用数据目录执行 rootfs 内的程序（Android 10+ 对 targetSdk ≥ 29 的应用禁止此行为，Termux 同理）。
+- 首次使用编程功能前，请打开首页右上角「工作区」→ 下载一个 rootfs（Alpine 最小）。
+- 文件工具只能访问应用工作区（`/data/data/com.agnet.app/files/workspace`）；AI 的 shell 命令只会在 rootfs 内执行。
 - 「最大 Token」默认 **10,000,000**，表示不显式限制：大于 999,999 时请求不会携带 `max_tokens`（多数服务会拒绝超大值），实际上限由模型决定；想硬性限制可改成如 4096。
 - 部分推理模型不支持工具调用（如 deepseek-reasoner），此时请关闭 Agent 模式或换模型。
 - 语音输入依赖系统语音服务，部分设备可能不支持中文识别。

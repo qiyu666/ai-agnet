@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.agnet.app.ui.DevScreen
 import com.agnet.app.ui.HomeScreen
 import com.agnet.app.ui.SettingsScreen
 import com.agnet.app.ui.WelcomeScreen
@@ -39,26 +40,29 @@ private fun AppRoot(app: App) {
     }
     var chatId by rememberSaveable { mutableStateOf("") }
 
-    BackHandler(enabled = screen == "chat" || screen == "settings") {
+    BackHandler(enabled = screen == "chat" || screen == "settings" || screen == "dev") {
         screen = "home"
     }
 
     when (screen) {
         "welcome" -> WelcomeScreen(app, onDone = { screen = "home" })
         "settings" -> SettingsScreen(app, onBack = { screen = "home" })
+        "dev" -> DevScreen(app, onBack = { screen = "home" })
         "chat" -> if (chatId.isNotBlank()) {
             ChatScreen(app, chatId, onBack = { screen = "home" })
         } else {
             HomeScreen(
                 app,
                 onOpenChat = { chatId = it; screen = "chat" },
-                onSettings = { screen = "settings" }
+                onSettings = { screen = "settings" },
+                onOpenDev = { screen = "dev" }
             )
         }
         else -> HomeScreen(
             app,
             onOpenChat = { chatId = it; screen = "chat" },
-            onSettings = { screen = "settings" }
+            onSettings = { screen = "settings" },
+            onOpenDev = { screen = "dev" }
         )
     }
 }

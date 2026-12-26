@@ -25,17 +25,31 @@ android {
     defaultConfig {
         applicationId = "com.agnet.app"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        // targetSdk 28 is intentional: Android 10+ blocks exec() of files in the app's
+        // writable data dir for apps targeting 29+. proot needs to exec binaries inside
+        // the downloaded rootfs (which lives in filesDir), so we keep the legacy target.
+        targetSdk = 28
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            abiFilters += "arm64-v8a"
         }
 
         buildConfigField("String", "DEFAULT_PROVIDER", qString(prop("default.provider")))
         buildConfigField("String", "DEFAULT_BASE_URL", qString(prop("default.base.url")))
         buildConfigField("String", "DEFAULT_API_KEY", qString(prop("default.api.key")))
         buildConfigField("String", "DEFAULT_MODEL", qString(prop("default.model")))
+    }
+
+    packaging {
+        jniLibs {
+            // Keep libproot.so as an executable file and extract it to nativeLibraryDir.
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libproot.so"
+        }
     }
 
     buildTypes {
@@ -99,6 +113,10 @@ dependencies {
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.10.1")
+
+    // Rootfs archive extraction (tar.gz / tar.xz / tar.bz2)
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

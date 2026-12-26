@@ -103,7 +103,7 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FeatureItem(Icons.Rounded.AutoAwesome, "多模型", "OpenAI 兼容")
-                FeatureItem(Icons.Rounded.Build, "Agent 工具", "计算 · 搜索")
+                FeatureItem(Icons.Rounded.Build, "AI 编程", "终端 · rootfs")
                 FeatureItem(Icons.Rounded.FlashOn, "流式回复", "Markdown")
             }
 

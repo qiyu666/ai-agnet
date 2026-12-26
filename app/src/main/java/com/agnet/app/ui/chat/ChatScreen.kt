@@ -114,7 +114,7 @@ import kotlinx.coroutines.launch
 private val SUGGESTIONS = listOf(
     "帮我写一段周报模板",
     "用三句话解释什么是大语言模型",
-    "用 Python 写一个快速排序",
+    "用 Python 写一个猜数字游戏并在终端里运行",
     "把“今天天气真好”翻译成英文和日文"
 )
 
@@ -360,7 +360,7 @@ private fun EmptyState(agentMode: Boolean, onSuggestion: (String) -> Unit) {
         Text("有什么可以帮你？", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = p.text)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (agentMode) "Agent 模式已开启：可以计算、查时间、联网搜索、读取网页"
+            text = if (agentMode) "Agent 模式已开启：可以写代码、跑 Linux 终端、联网搜索"
             else "标准模式：直接回答，不调用工具",
             fontSize = 12.sp,
             color = p.sub,
@@ -876,6 +876,15 @@ private fun toolDisplayName(name: String): String = when (name) {
     "get_current_time" -> "当前时间"
     "web_search" -> "联网搜索"
     "read_url" -> "读取网页"
+    "list_dir" -> "列目录"
+    "read_file" -> "读文件"
+    "write_file" -> "写文件"
+    "delete_file" -> "删除文件"
+    "move_file" -> "移动文件"
+    "make_dir" -> "新建目录"
+    "search_files" -> "搜索文件"
+    "execute_shell" -> "终端"
+    "list_roots" -> "查看 rootfs"
     else -> name
 }
 

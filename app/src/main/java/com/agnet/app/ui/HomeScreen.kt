@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,7 +64,8 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     app: App,
     onOpenChat: (String) -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onOpenDev: () -> Unit
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -134,6 +136,9 @@ fun HomeScreen(
                             )
                         }
                     }
+                    IconButton(onClick = onOpenDev) {
+                        Icon(Icons.Rounded.Terminal, contentDescription = "工作区", tint = p.sub)
+                    }
                     IconButton(onClick = {
                         searchOpen = !searchOpen
                         if (!searchOpen) query = ""
@@ -152,6 +157,10 @@ fun HomeScreen(
                             DropdownMenuItem(
                                 text = { Text("设置") },
                                 onClick = { menuOpen = false; onSettings() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("工作区 / Linux 环境") },
+                                onClick = { menuOpen = false; onOpenDev() }
                             )
                             DropdownMenuItem(
                                 text = { Text("导出备份") },

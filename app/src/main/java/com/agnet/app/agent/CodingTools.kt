@@ -1,0 +1,354 @@
+package com.agnet.app.agent
+
+import com.agnet.app.App
+import com.agnet.app.dev.Shell
+import com.google.gson.JsonObject
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+// ------------------------------------------------------------ helpers
+
+private fun JsonObject.strArg(key: String, def: String = ""): String {
+    val el = get(key) ?: return def
+    return if (el.isJsonPrimitive) el.asString else def
+}
+
+private fun JsonObject.intArg(key: String, def: Int): Int {
+    val el = get(key) ?: return def
+    return runCatching { if (el.isJsonPrimitive) el.asInt else def }.getOrDefault(def)
+}
+
+private fun JsonObject.boolArg(key: String, def: Boolean): Boolean {
+    val el = get(key) ?: return def
+    return runCatching { if (el.isJsonPrimitive) el.asBoolean else def }.getOrDefault(def)
+}
+
+private fun humanSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024 * 1024 -> String.format("%.2f GB", bytes / 1073741824.0)
+    bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1048576.0)
+    bytes >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun App.wsDir(): File = workspace.apply { mkdirs() }
+
+/** Resolve [path] inside the workspace; throws if it escapes the workspace. */
+private fun App.resolveWs(path: String): File {
+    val ws = wsDir().canonicalFile
+    val raw = path.trim().ifEmpty { "." }
+    val target = if (File(raw).isAbsolute) File(raw) else File(ws, raw)
+    val canon = target.canonicalFile
+    if (canon.path != ws.path && !canon.path.startsWith(ws.path + File.separator)) {
+        throw IllegalArgumentException("路径超出工作区：$path")
+    }
+    return canon
+}
+
+private fun App.relPath(file: File): String {
+    val prefix = wsDir().canonicalPath + File.separator
+    val p = file.canonicalPath
+    return if (p.startsWith(prefix)) p.removePrefix(prefix) else p
+}
+
+private fun isProbablyBinary(file: File): Boolean {
+    return runCatching {
+        file.inputStream().use { input ->
+            val head = ByteArray(4096)
+            val n = input.read(head)
+            for (i in 0 until n) if (head[i] == 0.toByte()) return true
+        }
+        false
+    }.getOrDefault(false)
+}
+
+private val SKIP_DIRS = setOf(
+    ".git", "node_modules", "__pycache__", ".gradle", "build", ".idea", "dist", "target",
+    "venv", ".venv", ".next", ".cache"
+)
+
+// ------------------------------------------------------------ file tools
+
+class ListDirTool(private val app: App) : AgentTool {
+    override val name = "list_dir"
+    override val description = "列出工作区中某个目录下的文件和文件夹（含大小）。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "path" to mapOf("type" to "string", "description" to "目录路径（相对工作区），省略为根目录")
+        )
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val dir = app.resolveWs(args.strArg("path"))
+        if (!dir.exists()) return@withContext "目录不存在：${app.relPath(dir)}"
+        if (!dir.isDirectory) return@withContext "不是目录：${app.relPath(dir)}"
+        val entries = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
+        if (entries.isEmpty()) return@withContext "（空目录）${app.relPath(dir)}"
+        val sb = StringBuilder("目录 ${app.relPath(dir)}：\n")
+        var count = 0
+        for (f in entries) {
+            if (count++ >= 300) {
+                sb.append("…（条目过多，已截断）\n")
+                break
+            }
+            sb.append(if (f.isDirectory) "[DIR]  " else "[FILE] ")
+            sb.append(f.name)
+            if (!f.isDirectory) sb.append("  ").append(humanSize(f.length()))
+            sb.append('\n')
+        }
+        sb.toString()
+    }
+}
+
+class ReadFileTool(private val app: App) : AgentTool {
+    override val name = "read_file"
+    override val description = "读取工作区中的文本文件（带行号）。大文件可用 start_line / max_lines 分段读取。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "path" to mapOf("type" to "string", "description" to "文件路径（相对工作区）"),
+            "start_line" to mapOf("type" to "integer", "description" to "从第几行开始（从 1 起），默认 1"),
+            "max_lines" to mapOf("type" to "integer", "description" to "最多读取多少行，默认 400")
+        ),
+        "required" to listOf("path")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val file = app.resolveWs(args.strArg("path"))
+        if (!file.exists()) return@withContext "文件不存在：${app.relPath(file)}"
+        if (file.isDirectory) return@withContext "这是目录，请用 list_dir：${app.relPath(file)}"
+        if (file.length() > 5L * 1024 * 1024) {
+            return@withContext "文件太大（${humanSize(file.length())}），请用 execute_shell 读取，或在代码里分段读取"
+        }
+        val start = args.intArg("start_line", 1).coerceAtLeast(1)
+        val maxLines = args.intArg("max_lines", 400).coerceIn(1, 2000)
+        val lines = runCatching { file.readLines() }.getOrElse {
+            return@withContext "读取失败：${it.message}"
+        }
+        val slice = lines.drop(start - 1).take(maxLines)
+        if (slice.isEmpty()) return@withContext "（没有内容，文件共 ${lines.size} 行）"
+        val sb = StringBuilder()
+        sb.append("文件 ${app.relPath(file)}（共 ${lines.size} 行，显示第 $start 行起的 ${slice.size} 行）：\n")
+        slice.forEachIndexed { i, line -> sb.append(start + i).append(": ").append(line).append('\n') }
+        val remain = lines.size - (start - 1 + slice.size)
+        if (remain > 0) sb.append("…还有 $remain 行未显示（用 start_line 继续读）")
+        sb.toString()
+    }
+}
+
+class WriteFileTool(private val app: App) : AgentTool {
+    override val name = "write_file"
+    override val description = "在工作区创建或覆盖写入文本文件；append=true 时追加到末尾。会自动创建上级目录。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "path" to mapOf("type" to "string", "description" to "文件路径（相对工作区）"),
+            "content" to mapOf("type" to "string", "description" to "要写入的完整文本内容"),
+            "append" to mapOf("type" to "boolean", "description" to "是否追加到文件末尾，默认 false（覆盖）")
+        ),
+        "required" to listOf("path", "content")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val file = app.resolveWs(args.strArg("path"))
+        if (file.isDirectory) return@withContext "目标是一个目录：${app.relPath(file)}"
+        val content = args.strArg("content")
+        if (content.length > 2_000_000) {
+            return@withContext "内容太大（${content.length} 字符），请分块写入（多次 write_file，append=true）"
+        }
+        val append = args.boolArg("append", false)
+        runCatching {
+            file.parentFile?.mkdirs()
+            FileOutputStream(file, append).use { it.write(content.toByteArray(Charsets.UTF_8)) }
+        }.getOrElse { return@withContext "写入失败：${it.message}" }
+        "${if (append) "已追加" else "已写入"} ${app.relPath(file)}（${content.length} 字符，当前 ${humanSize(file.length())}）"
+    }
+}
+
+class DeleteFileTool(private val app: App) : AgentTool {
+    override val name = "delete_file"
+    override val description = "删除工作区中的文件或目录（目录会递归删除）。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf("path" to mapOf("type" to "string", "description" to "要删除的路径（相对工作区）")),
+        "required" to listOf("path")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val raw = args.strArg("path").trim()
+        if (raw.isBlank() || raw == ".") return@withContext "缺少 path 参数"
+        val file = app.resolveWs(raw)
+        if (file == app.wsDir().canonicalFile) return@withContext "不能删除工作区根目录"
+        if (!file.exists()) return@withContext "不存在：${app.relPath(file)}"
+        val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
+        if (ok) "已删除 ${app.relPath(file)}" else "删除失败：${app.relPath(file)}"
+    }
+}
+
+class MoveFileTool(private val app: App) : AgentTool {
+    override val name = "move_file"
+    override val description = "移动或重命名工作区中的文件/目录。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "from" to mapOf("type" to "string", "description" to "源路径（相对工作区）"),
+            "to" to mapOf("type" to "string", "description" to "目标路径（相对工作区）")
+        ),
+        "required" to listOf("from", "to")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val from = app.resolveWs(args.strArg("from"))
+        val to = app.resolveWs(args.strArg("to"))
+        if (!from.exists()) return@withContext "源路径不存在：${app.relPath(from)}"
+        if (from == to) return@withContext "源和目标是同一个路径"
+        to.parentFile?.mkdirs()
+        if (to.exists()) {
+            if (to.isDirectory) to.deleteRecursively() else to.delete()
+        }
+        val ok = from.renameTo(to)
+        if (ok) "已移动 ${app.relPath(from)} → ${app.relPath(to)}" else "移动失败"
+    }
+}
+
+class MakeDirTool(private val app: App) : AgentTool {
+    override val name = "make_dir"
+    override val description = "在工作区创建目录（含上级目录）。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf("path" to mapOf("type" to "string", "description" to "目录路径（相对工作区）")),
+        "required" to listOf("path")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val dir = app.resolveWs(args.strArg("path"))
+        if (dir.exists() && dir.isDirectory) return@withContext "目录已存在：${app.relPath(dir)}"
+        if (dir.mkdirs()) "已创建目录 ${app.relPath(dir)}" else "创建失败：${app.relPath(dir)}"
+    }
+}
+
+class SearchFilesTool(private val app: App) : AgentTool {
+    override val name = "search_files"
+    override val description = "在工作区递归搜索：默认按文本内容查找，filename_only=true 时按文件名查找；regex=true 时把 query 当正则。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "query" to mapOf("type" to "string", "description" to "要搜索的文本 / 正则 / 文件名关键词"),
+            "path" to mapOf("type" to "string", "description" to "搜索起点目录（相对工作区），默认整个工作区"),
+            "regex" to mapOf("type" to "boolean", "description" to "是否按正则匹配，默认 false"),
+            "filename_only" to mapOf("type" to "boolean", "description" to "只匹配文件名，默认 false（搜索文件内容）"),
+            "max_results" to mapOf("type" to "integer", "description" to "最多返回条数，默认 40，最大 200")
+        ),
+        "required" to listOf("query")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val query = args.strArg("query")
+        if (query.isEmpty()) return@withContext "缺少 query 参数"
+        val root = app.resolveWs(args.strArg("path"))
+        if (!root.exists()) return@withContext "路径不存在：${app.relPath(root)}"
+        val regex = args.boolArg("regex", false)
+        val filenameOnly = args.boolArg("filename_only", false)
+        val maxResults = args.intArg("max_results", 40).coerceIn(1, 200)
+        val pattern = if (regex) runCatching { Regex(query) }.getOrElse {
+            return@withContext "正则表达式无效：${it.message}"
+        } else null
+        val needle = if (regex) null else query.lowercase()
+
+        fun matches(text: String): Boolean =
+            if (regex) pattern!!.containsMatchIn(text) else text.lowercase().contains(needle!!)
+
+        val sb = StringBuilder()
+        var results = 0
+        var scanned = 0
+        val files = if (root.isFile) sequenceOf(root)
+        else root.walkTopDown().onEnter { it.name !in SKIP_DIRS }.filter { it.isFile }
+        for (file in files) {
+            if (results >= maxResults || scanned >= 5000) break
+            scanned++
+            if (filenameOnly) {
+                if (matches(file.name)) {
+                    results++
+                    sb.append(app.relPath(file)).append('\n')
+                }
+                continue
+            }
+            if (file.length() > 1_000_000 || isProbablyBinary(file)) continue
+            val lines = runCatching { file.readLines() }.getOrNull() ?: continue
+            for ((idx, line) in lines.withIndex()) {
+                if (matches(line)) {
+                    results++
+                    sb.append(app.relPath(file)).append(':').append(idx + 1).append(": ")
+                        .append(line.take(240).trim()).append('\n')
+                    if (results >= maxResults) break
+                }
+            }
+        }
+        if (results == 0) "没有找到匹配「$query」的结果"
+        else "共找到 $results 条结果（最多显示 $maxResults 条）：\n$sb"
+    }
+}
+
+// ------------------------------------------------------------ shell + rootfs tools
+
+class ShellTool(private val app: App) : AgentTool {
+    override val name = "execute_shell"
+    override val description =
+        "在 proot Linux 环境（用户安装的默认 rootfs）中执行 shell 命令，返回退出码、耗时与输出。" +
+            "工作区在该环境中挂载为 /root/workspace 且是默认工作目录，可运行 python3、node、git、gcc、apt/apk 等。" +
+            "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "command" to mapOf("type" to "string", "description" to "要执行的 shell 命令"),
+            "timeout_sec" to mapOf("type" to "integer", "description" to "超时秒数，默认 120，最大 600")
+        ),
+        "required" to listOf("command")
+    )
+
+    override suspend fun run(args: JsonObject): String {
+        val command = args.strArg("command").trim()
+        if (command.isEmpty()) return "缺少 command 参数"
+        val timeout = args.intArg("timeout_sec", 120).coerceIn(1, 600)
+        val active = app.settings.settings.value.activeRoot
+        val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
+        if (rootfs == null || !rootfs.isDirectory) {
+            val installed = app.rootfs.list(active)
+            return if (installed.isEmpty()) {
+                "还没有安装 Linux 环境（rootfs）。请让用户在 App 的「工作区」页面下载并安装一个 rootfs" +
+                    "（Alpine 约 4MB，Ubuntu 约 30MB）后再执行命令。"
+            } else {
+                "还没有把某个 rootfs 设为默认。请让用户在 App 的「工作区」页面把 " +
+                    installed.joinToString("、") { it.name } + " 设为默认。"
+            }
+        }
+        if (Shell.prootBinary(app) == null) {
+            return "内置 proot 在当前设备不可用（需要 arm64 设备）。"
+        }
+        val result = Shell.runProot(app, rootfs, app.wsDir(), command, timeout)
+        return result.render(16000)
+    }
+}
+
+class ListRootsTool(private val app: App) : AgentTool {
+    override val name = "list_roots"
+    override val description = "列出已安装的 Linux rootfs（名称、大小）以及当前默认使用的 rootfs。"
+    override val parameters = mapOf("type" to "object", "properties" to emptyMap<String, Any?>())
+
+    override suspend fun run(args: JsonObject): String {
+        val active = app.settings.settings.value.activeRoot
+        val roots = app.rootfs.list(active)
+        if (roots.isEmpty()) return "还没有安装任何 rootfs。需要用户在 App 的「工作区」页面下载安装。"
+        val sb = StringBuilder("已安装的 rootfs：\n")
+        roots.forEach { r ->
+            sb.append("- ").append(r.name).append("（").append(r.label).append("，")
+                .append(humanSize(r.sizeBytes)).append("）")
+            if (r.active) sb.append("  ← 当前默认")
+            sb.append('\n')
+        }
+        sb.append("当前默认：").append(active.ifBlank { "未设置" })
+        return sb.toString()
+    }
+}
