@@ -107,7 +107,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
         "agent" -> SettingsAgentPage(app, s, onBack = { page = "" })
         "context" -> SettingsContextPage(app, s, onBack = { page = "" })
         "appearance" -> SettingsAppearancePage(app, s, onBack = { page = "" })
-        "data" -> SettingsDataPage(app, s, onBack = { page = "" })
+        "data" -> SettingsDataPage(app, onBack = { page = "" })
         "about" -> SettingsAboutPage(onBack = { page = "" })
         else -> SettingsRoot(app, s, onBack = onBack, onOpen = { page = it })
     }
