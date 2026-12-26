@@ -51,7 +51,7 @@ class ShellSession internal constructor(
         runCatching {
             val out = process.outputStream
             out.write(line.encodeToByteArray())
-            out.write('\n'.code.toByte())
+            out.write('\n'.code)
             out.flush()
         }
     }
