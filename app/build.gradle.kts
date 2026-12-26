@@ -52,21 +52,7 @@ android {
         }
     }
 
-    // Fixed debug keystore (public debug key, not a secret) so every CI build of the debug
-    // APK has the same signature and can be installed over the previous build.
-    signingConfigs {
-        create("agenticDebug") {
-            storeFile = rootProject.file("app/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
     buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("agenticDebug")
-        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -103,6 +89,9 @@ if (keystorePath.isNotBlank() && rootProject.file(keystorePath).exists()) {
         keyPassword = prop("signing.key.password")
     }
     android.buildTypes["release"].signingConfig = android.signingConfigs["release"]
+    // Debug APKs use the same key too, so CI builds keep a consistent signature
+    // (secrets are injected on CI; without them AGP falls back to its default debug key).
+    android.buildTypes["debug"].signingConfig = android.signingConfigs["release"]
 }
 
 dependencies {

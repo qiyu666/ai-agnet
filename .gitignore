@@ -10,3 +10,9 @@ build
 local.properties
 keystore.jks
 release-keystore.jks
+
+# signing material must never be committed
+*.jks
+*.keystore
+*.p12
+keystore.properties
