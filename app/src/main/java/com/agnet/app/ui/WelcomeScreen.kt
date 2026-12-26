@@ -185,12 +185,23 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Button(
                 onClick = {
+                    val preset = ProviderPreset.byId(provider)
+                    val cfg = com.agnet.app.data.repo.ProviderConfig(
+                        id = provider,
+                        name = preset.name,
+                        presetId = provider,
+                        baseUrl = baseUrl.trim(),
+                        apiKey = apiKey.trim(),
+                        model = model.trim()
+                    )
                     app.settings.update {
                         it.copy(
                             provider = provider,
                             baseUrl = baseUrl.trim(),
                             model = model.trim(),
-                            apiKey = apiKey.trim()
+                            apiKey = apiKey.trim(),
+                            providers = it.providers.filter { p -> p.id != provider } + cfg,
+                            activeProviderId = provider
                         )
                     }
                     onDone()

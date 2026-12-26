@@ -41,9 +41,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -106,6 +108,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.agnet.app.App
+import com.agnet.app.api.ProviderPreset
 import com.agnet.app.data.MessageEntity
 import com.agnet.app.data.repo.ExtraJson
 import com.agnet.app.data.repo.TcJson
@@ -124,7 +127,12 @@ private val SUGGESTIONS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
+fun ChatScreen(
+    app: App,
+    convId: String,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val vm: ChatViewModel = viewModel(
         key = "chat_$convId",
         factory = viewModelFactory { initializer { ChatViewModel(app, convId) } }
@@ -142,6 +150,7 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
     var deleteConvOpen by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var optionMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var modelMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(ui.messages.size, ui.isStreaming, ui.streamText.length, ui.streamReasoning.length) {
         if (listState.layoutInfo.totalItemsCount == 0) return@LaunchedEffect
@@ -174,17 +183,119 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(2.dp))
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.monoPanel)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "${ui.modeLabel} · ${fmtTokens(ui.usedTokens)}/${fmtTokens(ui.budgetTokens)}",
-                                fontSize = 10.sp,
-                                color = p.sub
-                            )
+                            Box {
+                                Row(
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.soft)
+                                        .clickable { modelMenuOpen = true }
+                                        .padding(start = 8.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = settings.model.ifBlank { "选择模型" },
+                                        fontSize = 10.sp,
+                                        color = p.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 110.dp)
+                                    )
+                                    Icon(
+                                        Icons.Rounded.ArrowDropDown,
+                                        contentDescription = "切换模型",
+                                        tint = p.accent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = modelMenuOpen,
+                                    onDismissRequest = { modelMenuOpen = false },
+                                    containerColor = p.card
+                                ) {
+                                    if (settings.providers.isEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("还没有配置供应商", fontSize = 12.sp, color = p.sub) },
+                                            onClick = {
+                                                modelMenuOpen = false
+                                                onOpenSettings()
+                                            }
+                                        )
+                                    }
+                                    settings.providers.forEach { cfg ->
+                                        val presetModels = ProviderPreset.byId(
+                                            cfg.presetId.ifBlank { cfg.id }
+                                        ).models
+                                        val models = (cfg.models.ifEmpty { presetModels }).toMutableList().apply {
+                                            if (cfg.model.isNotBlank() && !contains(cfg.model)) add(0, cfg.model)
+                                        }.distinct()
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    cfg.name + if (cfg.apiKey.isBlank()) "（未填 Key）" else "",
+                                                    fontSize = 11.sp,
+                                                    color = p.sub
+                                                )
+                                            },
+                                            onClick = {},
+                                            enabled = false
+                                        )
+                                        models.forEach { m ->
+                                            val current = cfg.id == settings.activeProviderId &&
+                                                m == settings.model
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        if (current) {
+                                                            Icon(
+                                                                Icons.Rounded.Check,
+                                                                contentDescription = null,
+                                                                tint = p.accent,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                            Spacer(Modifier.width(5.dp))
+                                                        }
+                                                        Text(
+                                                            text = m,
+                                                            fontSize = 13.sp,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = if (current) p.accent else p.text
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    modelMenuOpen = false
+                                                    app.settings.switchModel(cfg.id, m)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (settings.providers.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("管理供应商…", fontSize = 12.sp, color = p.accent) },
+                                            onClick = {
+                                                modelMenuOpen = false
+                                                onOpenSettings()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.monoPanel)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${ui.modeLabel} · ${fmtTokens(ui.usedTokens)}/${fmtTokens(ui.budgetTokens)}",
+                                    fontSize = 10.sp,
+                                    color = p.sub
+                                )
+                            }
                         }
                     }
                 },

@@ -47,7 +47,7 @@ private val SUB_SCREENS = setOf("chat", "settings", "dev", "files", "memory")
 private fun AppRoot(app: App) {
     val settings by app.settings.settings.collectAsState()
     var screen by rememberSaveable {
-        mutableStateOf(if (settings.configured) "home" else "welcome")
+        mutableStateOf(if (settings.hasAnyProvider) "home" else "welcome")
     }
     var chatId by rememberSaveable { mutableStateOf("") }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -109,7 +109,12 @@ private fun AppRoot(app: App) {
     ) {
         val current = if (screen == "chat" && chatId.isBlank()) "home" else screen
         when (current) {
-            "chat" -> ChatScreen(app, chatId, onBack = { screen = "home" })
+            "chat" -> ChatScreen(
+                app,
+                chatId,
+                onBack = { screen = "home" },
+                onOpenSettings = { screen = "settings" }
+            )
             "settings" -> SettingsScreen(app, onBack = { screen = "home" })
             "dev" -> DevScreen(app, onBack = { screen = "home" })
             "files" -> FilesScreen(app, onBack = { screen = "home" })

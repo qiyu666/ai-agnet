@@ -98,6 +98,8 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
     var outputText by remember(s.maxOutputTokens) {
         mutableStateOf(if (s.maxOutputTokens > 0) s.maxOutputTokens.toString() else "")
     }
+    var addProviderOpen by remember { mutableStateOf(false) }
+    var removeProviderOpen by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = p.bg,
@@ -128,39 +130,73 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
         ) {
             SectionLabel("模型服务")
             CardBox {
+                val providers = s.providers
+                if (providers.isEmpty()) {
+                    Text(
+                        "还没有配置供应商，点下面「添加供应商」开始。",
+                        color = p.sub,
+                        fontSize = 12.sp
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ProviderPreset.ALL.forEach { preset ->
-                        val selected = s.provider == preset.id
+                    providers.forEach { cfg ->
+                        val selected = cfg.id == s.activeProviderId
                         Surface(
                             onClick = {
-                                app.settings.update {
-                                    it.copy(
-                                        provider = preset.id,
-                                        baseUrl = preset.baseUrl,
-                                        model = preset.defaultModel
-                                    )
-                                }
+                                modelList = emptyList()
+                                modelFetchMsg = null
+                                app.settings.switchProvider(cfg.id)
                             },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
+                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel
                         ) {
-                            Text(
-                                text = preset.name,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                fontSize = 12.5.sp,
-                                color = if (selected) p.accent else p.sub,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                Text(
+                                    text = cfg.name,
+                                    fontSize = 12.5.sp,
+                                    color = if (selected) p.accent else p.sub,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = cfg.model.ifBlank { "未设置模型" },
+                                    fontSize = 9.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = p.sub,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { addProviderOpen = true }) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("添加供应商", fontSize = 12.sp)
+                    }
+                    if (providers.size > 1) {
+                        TextButton(onClick = { removeProviderOpen = true }) {
+                            Text("删除当前", color = p.danger, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "当前：${s.activeConfig?.name ?: "未选择"}",
+                        color = p.sub,
+                        fontSize = 10.5.sp
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = s.apiKey,
-                    onValueChange = { v -> app.settings.update { it.copy(apiKey = v) } },
+                    onValueChange = { v -> app.settings.updateActive { it.copy(apiKey = v) } },
                     label = { Text("API Key") },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None
@@ -180,7 +216,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = s.baseUrl,
-                    onValueChange = { v -> app.settings.update { it.copy(baseUrl = v) } },
+                    onValueChange = { v -> app.settings.updateActive { it.copy(baseUrl = v) } },
                     label = { Text("Base URL（OpenAI 兼容）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -189,13 +225,14 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = s.model,
-                    onValueChange = { v -> app.settings.update { it.copy(model = v) } },
+                    onValueChange = { v -> app.settings.updateActive { it.copy(model = v) } },
                     label = { Text("模型名称") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 )
-                val preset = ProviderPreset.byId(s.provider)
+                val activePresetId = s.activeConfig?.presetId?.ifBlank { s.provider } ?: s.provider
+                val preset = ProviderPreset.byId(activePresetId)
                 if (preset.models.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     FlowRow(
@@ -205,7 +242,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         preset.models.forEach { m ->
                             val selected = s.model == m
                             Surface(
-                                onClick = { app.settings.update { it.copy(model = m) } },
+                                onClick = { app.settings.updateActive { it.copy(model = m) } },
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                             ) {
@@ -235,13 +272,20 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                                             modelFetchMsg = "接口返回了空列表"
                                         } else {
                                             modelFetchMsg = "获取到 ${list.size} 个模型，点一下即可选择"
-                                            val cur = app.settings.settings.value.model
+                                            val sid = app.settings.settings.value
+                                            if (sid.activeProviderId.isNotBlank()) {
+                                                app.settings.saveModels(
+                                                    sid.activeProviderId,
+                                                    list.map { it.id }.take(200)
+                                                )
+                                            }
+                                            val cur = sid.model
                                             val hit = list.firstOrNull { it.id == cur }
                                             if (hit != null) {
                                                 val ctx = hit.contextTokens ?: 0
                                                 val out = hit.maxOutputTokens ?: 0
                                                 if (ctx > 0 || out > 0) {
-                                                    app.settings.update {
+                                                    app.settings.updateActive {
                                                         it.copy(
                                                             contextTokens = if (ctx > 0) ctx else it.contextTokens,
                                                             maxOutputTokens = if (out > 0) out else it.maxOutputTokens
@@ -276,7 +320,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             val selected = s.model == rm.id
                             Surface(
                                 onClick = {
-                                    app.settings.update { cur ->
+                                    app.settings.updateActive { cur ->
                                         val (ctx0, out0) = ModelLimits.lookup(rm.id)
                                         cur.copy(
                                             model = rm.id,
@@ -311,7 +355,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             val digits = v.filter { it.isDigit() }
                             contextText = digits
                             digits.toIntOrNull()?.let { n ->
-                                app.settings.update { it.copy(contextTokens = n) }
+                                app.settings.updateActive { it.copy(contextTokens = n) }
                             }
                         },
                         label = { Text("上下文（输入）") },
@@ -330,7 +374,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             val digits = v.filter { it.isDigit() }
                             outputText = digits
                             digits.toIntOrNull()?.let { n ->
-                                app.settings.update { it.copy(maxOutputTokens = n) }
+                                app.settings.updateActive { it.copy(maxOutputTokens = n) }
                             }
                         },
                         label = { Text("最大输出") },
@@ -351,7 +395,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         val (ctx0, out0) = ModelLimits.lookup(model)
                         val ctx = hit?.contextTokens ?: (if (ctx0 > 0) ctx0 else 0)
                         val out = hit?.maxOutputTokens ?: (if (out0 > 0) out0 else 0)
-                        app.settings.update { it.copy(contextTokens = ctx, maxOutputTokens = out) }
+                        app.settings.updateActive { it.copy(contextTokens = ctx, maxOutputTokens = out) }
                         contextText = if (ctx > 0) ctx.toString() else ""
                         outputText = if (out > 0) out.toString() else ""
                         modelFetchMsg = if (ctx > 0 || out > 0) "已检测：上下文 $ctx / 输出 $out"
@@ -714,6 +758,62 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (addProviderOpen) {
+        AlertDialog(
+            onDismissRequest = { addProviderOpen = false },
+            containerColor = p.card,
+            title = { Text("添加供应商") },
+            text = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProviderPreset.ALL.forEach { preset ->
+                        Surface(
+                            onClick = {
+                                addProviderOpen = false
+                                modelList = emptyList()
+                                modelFetchMsg = null
+                                app.settings.addProvider(preset)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = p.monoPanel
+                        ) {
+                            Text(
+                                preset.name,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                fontSize = 13.sp,
+                                color = p.text
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { addProviderOpen = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (removeProviderOpen) {
+        val active = app.settings.settings.value.activeConfig
+        AlertDialog(
+            onDismissRequest = { removeProviderOpen = false },
+            containerColor = p.card,
+            title = { Text("删除供应商？") },
+            text = { Text("将删除「${active?.name ?: ""}」及其 Key 配置，不会删除对话。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removeProviderOpen = false
+                    active?.id?.let { app.settings.removeProvider(it) }
+                }) { Text("删除", color = p.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeProviderOpen = false }) { Text("取消") }
             }
         )
     }
