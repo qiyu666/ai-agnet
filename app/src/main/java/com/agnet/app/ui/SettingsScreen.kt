@@ -145,8 +145,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                                 }
                             },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                         ) {
                             Text(
                                 text = preset.name,
@@ -208,8 +207,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                             Surface(
                                 onClick = { app.settings.update { it.copy(model = m) } },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-                                border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                                color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                             ) {
                                 Text(
                                     text = m,
@@ -290,8 +288,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                                     }
                                 },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-                                border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                                color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                             ) {
                                 Text(
                                     text = rm.id,
@@ -560,8 +557,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         Surface(
                             onClick = { app.settings.update { it.copy(theme = id) } },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                         ) {
                             Text(
                                 text = label,
@@ -588,8 +584,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         Surface(
                             onClick = { app.settings.update { it.copy(accent = preset.id) } },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.10f) else p.card,
-                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -633,8 +628,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         Surface(
                             onClick = { app.settings.update { it.copy(terminalTheme = tt.id) } },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-                            border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                            color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                         ) {
                             Text(
                                 text = tt.name,
@@ -744,10 +738,9 @@ private fun CardBox(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(p.card)
-            .border(1.dp, p.border, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .padding(16.dp),
         content = content
     )
 }

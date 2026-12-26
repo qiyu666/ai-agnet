@@ -22,7 +22,7 @@
 - **多模型预设**：OpenAI、DeepSeek、Kimi、通义千问、智谱、Groq、OpenRouter、Ollama、自定义 Base URL
 - **深度思考**：显示 `reasoning_content`（DeepSeek R1 等）
 - **语音输入**：调用系统语音识别（中文）
-- **外观**：融合 jieapi/aicode 的设计语言 —— 4 套主题预设（品牌蓝 / 咖啡 / 石墨 / 森林，浅深双模式）、扁平文档流式聊天（用户药丸、1px 细线分隔、代码内容卡）、7 套终端配色（Termius / GitHub / Dracula / One Dark / Monokai 等），边到边界面
+- **外观**：现代化 Material 3 风格（无边框大圆角卡片、首页 Hero 卡 + 快捷入口、悬浮药丸输入栏、全局圆润形状与更大字号层级），5 套主题预设含 **Material You 动态取色**（Android 12+）；融合 jieapi/aicode 的设计语言 —— 4 套主题预设（品牌蓝 / 咖啡 / 石墨 / 森林，浅深双模式）、扁平文档流式聊天（用户药丸、1px 细线分隔、代码内容卡）、7 套终端配色（Termius / GitHub / Dracula / One Dark / Monokai 等），边到边界面
 - **可调参数**：temperature、top_p、最大 Token、系统提示词、最大代理步数
 - **隐私**：API Key 与对话只保存在本机（Room + 本地 JSON），不经过任何第三方服务器
 

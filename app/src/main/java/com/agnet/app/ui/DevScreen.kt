@@ -133,10 +133,9 @@ private fun CardBox(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(p.card)
-            .border(1.dp, p.border, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .padding(16.dp),
         content = content
     )
 }
@@ -315,8 +314,7 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = if (selected) p.accent.copy(alpha = 0.22f) else p.bg,
-        border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+        color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
     ) {
         Text(
             text = label,
@@ -447,8 +445,7 @@ private fun GitAction(label: String, enabled: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(20.dp),
-        color = p.bg,
-        border = BorderStroke(1.dp, p.border)
+        color = p.monoPanel
     ) {
         Text(
             text = label,

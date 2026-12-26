@@ -65,10 +65,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -170,11 +173,19 @@ fun ChatScreen(app: App, convId: String, onBack: () -> Unit) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${ui.modeLabel} · ${fmtTokens(ui.usedTokens)}/${fmtTokens(ui.budgetTokens)}",
-                            fontSize = 10.sp,
-                            color = p.sub
-                        )
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.monoPanel)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "${ui.modeLabel} · ${fmtTokens(ui.usedTokens)}/${fmtTokens(ui.budgetTokens)}",
+                                fontSize = 10.sp,
+                                color = p.sub
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -412,9 +423,8 @@ private fun SuggestionFlow(onSuggestion: (String) -> Unit) {
         SUGGESTIONS.forEach { s ->
             Surface(
                 onClick = { onSuggestion(s) },
-                shape = RoundedCornerShape(16.dp),
-                color = p.card,
-                border = BorderStroke(1.dp, p.border)
+                shape = RoundedCornerShape(20.dp),
+                color = p.card
             ) {
                 Text(
                     s,
@@ -448,7 +458,7 @@ private fun MessageRow(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(p.userPill)
                         .combinedClickable(onClick = {}, onLongClick = onLongPress)
                 ) {
@@ -535,9 +545,8 @@ private fun ReasoningPanel(reasoning: String, defaultExpanded: Boolean, live: Bo
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(p.card)
-            .border(1.dp, p.border, RoundedCornerShape(12.dp))
     ) {
         Row(
             modifier = Modifier
@@ -592,9 +601,8 @@ private fun ToolCallsPanel(calls: List<TcJson>, all: List<MessageEntity>) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(p.card)
-                    .border(1.dp, p.border, RoundedCornerShape(12.dp))
                     .padding(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -653,9 +661,8 @@ private fun StreamingRow(ui: ChatUiState) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(p.card)
-                                .border(1.dp, p.border, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -810,15 +817,14 @@ private fun InputBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(p.surface)
+            .background(p.bg)
             .navigationBarsPadding()
             .imePadding()
     ) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             IconButton(onClick = {
@@ -840,20 +846,22 @@ private fun InputBar(
                     tint = if (listening) p.accent else p.sub
                 )
             }
-            OutlinedTextField(
+            TextField(
                 value = ui.input,
                 onValueChange = onInput,
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("给 Agentic 发消息…", color = p.sub, fontSize = 14.sp) },
                 maxLines = 5,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 21.sp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = p.accent.copy(alpha = 0.7f),
-                    unfocusedBorderColor = p.border,
+                colors = TextFieldDefaults.colors(
                     focusedContainerColor = p.card,
                     unfocusedContainerColor = p.card,
+                    disabledContainerColor = p.card,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
                     cursorColor = p.accent,
                     focusedTextColor = p.text,
                     unfocusedTextColor = p.text
@@ -863,12 +871,12 @@ private fun InputBar(
             FilledIconButton(
                 onClick = if (ui.isStreaming) onStop else onSend,
                 enabled = ui.isStreaming || ui.input.isNotBlank(),
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(46.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = p.accent,
-                    contentColor = Color.White,
-                    disabledContainerColor = p.border,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = p.hairline,
                     disabledContentColor = p.sub
                 )
             ) {
@@ -902,9 +910,8 @@ private fun SummaryBanner(summary: String) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(p.monoPanel)
-            .border(1.dp, p.hairline, RoundedCornerShape(12.dp))
             .clickable { expanded = !expanded }
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {

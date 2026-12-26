@@ -138,9 +138,8 @@ fun MemoryScreen(app: App, onBack: () -> Unit) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(p.card)
-                                .border(1.dp, p.hairline, RoundedCornerShape(14.dp))
                                 .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

@@ -369,9 +369,8 @@ private fun FileRow(item: FileItem, onClick: () -> Unit, onMore: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(p.card)
-            .border(1.dp, p.hairline, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically

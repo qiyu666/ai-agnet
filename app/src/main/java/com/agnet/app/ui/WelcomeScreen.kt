@@ -130,8 +130,7 @@ fun WelcomeScreen(app: App, onDone: () -> Unit) {
                             model = preset.defaultModel
                         },
                         shape = RoundedCornerShape(20.dp),
-                        color = if (selected) p.accent.copy(alpha = 0.22f) else p.card,
-                        border = BorderStroke(1.dp, if (selected) p.accent else p.border)
+                        color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel,
                     ) {
                         Text(
                             text = preset.name,
@@ -226,10 +225,9 @@ private fun RowScope.FeatureItem(icon: ImageVector, title: String, subtitle: Str
     Column(
         modifier = Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(p.card)
-            .border(1.dp, p.border, RoundedCornerShape(16.dp))
-            .padding(vertical = 12.dp),
+            .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(

@@ -1,10 +1,16 @@
 package com.agnet.app.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +19,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -175,7 +182,37 @@ object ThemePresets {
         )
     )
 
-    val ALL = listOf(DEFAULT, COFFEE, GRAPHITE, FOREST)
+    /** Material You 动态取色（Android 12+）；低版本会自动回退到品牌蓝。 */
+    val DYNAMIC = ThemePreset(
+        id = "dynamic",
+        name = "动态取色",
+        light = ThemeSeed(
+            primary = Color(0xFF6750A4),
+            secondary = Color(0xFF625B71),
+            tertiary = Color(0xFF7D5260),
+            background = Color(0xFFFEF7FF),
+            surface = Color(0xFFFEF7FF),
+            surfaceVariant = Color(0xFFE7E0EC),
+            onSurface = Color(0xFF1D1B20),
+            onSurfaceVariant = Color(0xFF49454F),
+            outline = Color(0xFF79747E),
+            outlineVariant = Color(0xFFCAC4D0)
+        ),
+        dark = ThemeSeed(
+            primary = Color(0xFFD0BCFF),
+            secondary = Color(0xFFCCC2DC),
+            tertiary = Color(0xFFEFB8C8),
+            background = Color(0xFF141218),
+            surface = Color(0xFF141218),
+            surfaceVariant = Color(0xFF49454F),
+            onSurface = Color(0xFFE6E0E9),
+            onSurfaceVariant = Color(0xFFCAC4D0),
+            outline = Color(0xFF938F99),
+            outlineVariant = Color(0xFF49454F)
+        )
+    )
+
+    val ALL = listOf(DEFAULT, COFFEE, GRAPHITE, FOREST, DYNAMIC)
     fun byId(id: String): ThemePreset = ALL.firstOrNull { it.id == id } ?: DEFAULT
 }
 
@@ -240,6 +277,9 @@ data class Palette(
     /** 兼容旧屏幕的别名。 */
     val border: Color get() = hairline
     val bubble: List<Color> get() = listOf(accent, accent2)
+
+    /** 主色调的柔和底：用于图标底、选中底、Hero 卡等。 */
+    val soft: Color get() = lerp(accent, surface, if (dark) 0.82f else 0.88f)
 }
 
 fun paletteOf(presetId: String, dark: Boolean): Palette {
@@ -269,13 +309,65 @@ fun paletteOf(presetId: String, dark: Boolean): Palette {
 }
 
 private val AppTypography = Typography(
+    headlineMedium = TextStyle(
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp
+    ),
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 23.sp),
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
     bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
     labelSmall = TextStyle(fontSize = 11.sp),
     labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)
 )
+
+/** 更圆润的全局形状 token（按钮、卡片、弹窗等）。 */
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(32.dp)
+)
+
+private fun paletteFromScheme(cs: ColorScheme, dark: Boolean): Palette {
+    val hues = functionalHues[dark]!!
+    return Palette(
+        dark = dark,
+        preset = ThemePresets.DYNAMIC,
+        seed = ThemeSeed(
+            primary = cs.primary,
+            secondary = cs.secondary,
+            tertiary = cs.tertiary,
+            background = cs.background,
+            surface = cs.surface,
+            surfaceVariant = cs.surfaceVariant,
+            onSurface = cs.onSurface,
+            onSurfaceVariant = cs.onSurfaceVariant,
+            outline = cs.outline,
+            outlineVariant = cs.outlineVariant
+        ),
+        bg = cs.background,
+        surface = cs.surface,
+        card = cs.surfaceContainerLow,
+        hairline = cs.outlineVariant.copy(alpha = 0.6f),
+        monoPanel = cs.surfaceVariant.copy(alpha = 0.5f),
+        codeBg = lerp(cs.surface, cs.surfaceVariant, 0.55f),
+        text = cs.onSurface,
+        sub = cs.onSurfaceVariant,
+        userPill = cs.primaryContainer,
+        onUserPill = cs.onPrimaryContainer,
+        accent = cs.primary,
+        accent2 = cs.secondary,
+        danger = hues.getValue("danger"),
+        good = hues.getValue("good"),
+        warn = hues.getValue("warn")
+    )
+}
 
 @Composable
 fun AgenticTheme(
@@ -288,45 +380,55 @@ fun AgenticTheme(
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val palette = paletteOf(presetId, dark)
-    val s = palette.seed
+    val context = LocalContext.current
+    val useDynamic = presetId == "dynamic" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val palette: Palette
+    val colorScheme: ColorScheme
+    if (useDynamic) {
+        val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        palette = paletteFromScheme(dyn, dark)
+        colorScheme = dyn
+    } else {
+        palette = paletteOf(presetId, dark)
+        val s = palette.seed
 
-    val container = lerp(s.primary, s.surface, if (dark) 0.78f else 0.86f)
-    val onContainer = if (dark) lerp(s.primary, Color.White, 0.30f) else lerp(s.primary, Color.Black, 0.45f)
-    val onPrimary = if (s.primary.luminance() > 0.5f) s.background else Color.White
-    val error = palette.danger
-    val scheme = if (dark) darkColorScheme() else lightColorScheme()
-    val colorScheme = scheme.copy(
-        primary = s.primary,
-        onPrimary = onPrimary,
-        primaryContainer = container,
-        onPrimaryContainer = onContainer,
-        secondary = s.secondary,
-        onSecondary = Color.White,
-        tertiary = s.tertiary,
-        onTertiary = Color.White,
-        background = s.background,
-        onBackground = s.onSurface,
-        surface = s.surface,
-        onSurface = s.onSurface,
-        surfaceVariant = s.surfaceVariant,
-        onSurfaceVariant = s.onSurfaceVariant,
-        surfaceTint = if (dark) Color.Transparent else s.surface,
-        surfaceContainerLowest = if (dark) lerp(s.background, Color.Black, 0.25f) else s.surface,
-        surfaceContainerLow = if (dark) s.background else lerp(s.surface, s.background, 0.45f),
-        surfaceContainer = if (dark) s.surface else s.background,
-        surfaceContainerHigh = s.surfaceVariant,
-        surfaceContainerHighest = lerp(s.surfaceVariant, s.onSurface, if (dark) 0.08f else 0.05f),
-        inverseSurface = s.onSurface,
-        inverseOnSurface = s.surface,
-        outline = s.outline,
-        outlineVariant = s.outlineVariant,
-        error = error,
-        onError = if (dark) lerp(error, Color.White, 0.3f) else lerp(error, Color.Black, 0.45f),
-        errorContainer = lerp(error, s.surface, if (dark) 0.78f else 0.86f),
-        onErrorContainer = if (dark) lerp(error, Color.White, 0.30f) else lerp(error, Color.Black, 0.45f),
-        scrim = Color.Black
-    )
+        val container = lerp(s.primary, s.surface, if (dark) 0.78f else 0.86f)
+        val onContainer = if (dark) lerp(s.primary, Color.White, 0.30f) else lerp(s.primary, Color.Black, 0.45f)
+        val onPrimary = if (s.primary.luminance() > 0.5f) s.background else Color.White
+        val error = palette.danger
+        val scheme = if (dark) darkColorScheme() else lightColorScheme()
+        colorScheme = scheme.copy(
+            primary = s.primary,
+            onPrimary = onPrimary,
+            primaryContainer = container,
+            onPrimaryContainer = onContainer,
+            secondary = s.secondary,
+            onSecondary = Color.White,
+            tertiary = s.tertiary,
+            onTertiary = Color.White,
+            background = s.background,
+            onBackground = s.onSurface,
+            surface = s.surface,
+            onSurface = s.onSurface,
+            surfaceVariant = s.surfaceVariant,
+            onSurfaceVariant = s.onSurfaceVariant,
+            surfaceTint = if (dark) Color.Transparent else s.surface,
+            surfaceContainerLowest = if (dark) lerp(s.background, Color.Black, 0.25f) else s.surface,
+            surfaceContainerLow = if (dark) s.background else lerp(s.surface, s.background, 0.45f),
+            surfaceContainer = if (dark) s.surface else s.background,
+            surfaceContainerHigh = s.surfaceVariant,
+            surfaceContainerHighest = lerp(s.surfaceVariant, s.onSurface, if (dark) 0.08f else 0.05f),
+            inverseSurface = s.onSurface,
+            inverseOnSurface = s.surface,
+            outline = s.outline,
+            outlineVariant = s.outlineVariant,
+            error = error,
+            onError = if (dark) lerp(error, Color.White, 0.3f) else lerp(error, Color.Black, 0.45f),
+            errorContainer = lerp(error, s.surface, if (dark) 0.78f else 0.86f),
+            onErrorContainer = if (dark) lerp(error, Color.White, 0.30f) else lerp(error, Color.Black, 0.45f),
+            scrim = Color.Black
+        )
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -340,7 +442,12 @@ fun AgenticTheme(
     }
 
     CompositionLocalProvider(LocalPalette provides palette) {
-        MaterialTheme(colorScheme = colorScheme, typography = AppTypography, content = content)
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content
+        )
     }
 }
 
