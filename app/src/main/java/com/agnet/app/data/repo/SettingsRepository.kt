@@ -1,6 +1,7 @@
 package com.agnet.app.data.repo
 
 import android.content.Context
+import com.agnet.app.BuildConfig
 import com.agnet.app.api.ProviderPreset
 import com.google.gson.Gson
 import java.io.File
@@ -15,10 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * agent mode reuses the same cap.
  */
 data class AppSettings(
-    val provider: String = ProviderPreset.DEEPSEEK.id,
-    val baseUrl: String = ProviderPreset.DEEPSEEK.baseUrl,
-    val apiKey: String = "",
-    val model: String = ProviderPreset.DEEPSEEK.defaultModel,
+    val provider: String = BuildConfig.DEFAULT_PROVIDER.ifBlank { ProviderPreset.DEEPSEEK.id },
+    val baseUrl: String = BuildConfig.DEFAULT_BASE_URL.ifBlank { ProviderPreset.DEEPSEEK.baseUrl },
+    val apiKey: String = BuildConfig.DEFAULT_API_KEY,
+    val model: String = BuildConfig.DEFAULT_MODEL.ifBlank { ProviderPreset.DEEPSEEK.defaultModel },
     val temperature: Double = 0.7,
     val topP: Double = 0.9,
     /** Max output tokens per reply — standard mode cap. */

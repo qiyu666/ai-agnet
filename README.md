@@ -29,6 +29,20 @@
    - `app-debug.apk`：调试签名，可直接安装测试；
    - 如果配置了签名 Secrets，还会多一个已签名的 release 包。
 
+### 可选：把默认 API 配置写进 APK（Secrets）
+
+想让装好就能直接用，可以在 **Secrets** 里再添加这几个（都可选）：
+
+| Secret | 示例 |
+| --- | --- |
+| `LLM_API_KEY` | `sk-xxxx` |
+| `LLM_BASE_URL` | `https://api.deepseek.com/v1` |
+| `LLM_MODEL` | `deepseek-chat` |
+| `LLM_PROVIDER` | `deepseek` |
+
+构建时这些值会写进 APK 的默认配置，首次打开无需再填。
+⚠️ 注意：写在 APK 里的 Key 可以被反编译提取，请只在自己的仓库/设备使用；如果是公开仓库，建议不配置，改为首次打开时手动填写。
+
 ### 可选：正式签名（Secrets）
 
 在本机生成 keystore：
@@ -51,10 +65,12 @@ base64 -w0 release.jks > release.b64   # macOS 用 base64 -i release.jks -o rele
 
 ### 本地构建（可选）
 
-需要 JDK 17 与 Android SDK 34，然后在 `local.properties` 里写 `sdk.dir=/path/to/android-sdk`，执行：
+需要 JDK 17、Gradle 8.7 与 Android SDK 34，在 `local.properties` 里写 `sdk.dir=/path/to/android-sdk`，执行：
 
 ```bash
-./gradlew assembleDebug
+./gradlew assembleDebug      # 有 wrapper 时
+# 或
+gradle assembleDebug
 ```
 
 ## 📱 使用

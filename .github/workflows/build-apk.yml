@@ -20,6 +20,21 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Prepare default model config (if secrets present)
+        run: |
+          touch local.properties
+          if [ -n "${{ secrets.LLM_API_KEY }}" ]; then
+            echo "default.api.key=${{ secrets.LLM_API_KEY }}" >> local.properties
+            echo "default.base.url=${{ secrets.LLM_BASE_URL }}" >> local.properties
+            echo "default.model=${{ secrets.LLM_MODEL }}" >> local.properties
+            echo "default.provider=${{ secrets.LLM_PROVIDER }}" >> local.properties
+            echo "Default model config from secrets"
+          else
+            echo "No LLM secrets found, app will ask for API key on first launch"
+          fi
 
       - name: Prepare signing (if secrets present)
         run: |
@@ -39,11 +54,21 @@ jobs:
           fi
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
       - name: Build signed release APK
         if: env.RELEASE_BUILD == 'true'
-        run: ./gradlew assembleRelease --no-daemon
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4

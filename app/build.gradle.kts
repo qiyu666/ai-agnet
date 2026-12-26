@@ -6,6 +6,18 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Values from local.properties (CI writes them from Secrets):
+//  signing.*        -> release signing keystore
+//  default.*        -> optional preset model config baked into BuildConfig
+val localProps = Properties()
+val localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) localPropsFile.inputStream().use { localProps.load(it) }
+
+fun prop(key: String): String = localProps.getProperty(key) ?: ""
+
+fun qString(s: String): String =
+    "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+
 android {
     namespace = "com.agnet.app"
     compileSdk = 34
@@ -19,6 +31,11 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        buildConfigField("String", "DEFAULT_PROVIDER", qString(prop("default.provider")))
+        buildConfigField("String", "DEFAULT_BASE_URL", qString(prop("default.base.url")))
+        buildConfigField("String", "DEFAULT_API_KEY", qString(prop("default.api.key")))
+        buildConfigField("String", "DEFAULT_MODEL", qString(prop("default.model")))
     }
 
     buildTypes {
@@ -41,6 +58,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
@@ -48,16 +66,13 @@ android {
 }
 
 // Release signing: read signing.* from local.properties (CI writes it from secrets)
-val sigProps = Properties()
-val sigFile = rootProject.file("local.properties")
-if (sigFile.exists()) sigFile.inputStream().use { sigProps.load(it) }
-val keystorePath = sigProps.getProperty("signing.keystore")
-if (!keystorePath.isNullOrBlank() && rootProject.file(keystorePath).exists()) {
+val keystorePath = prop("signing.keystore")
+if (keystorePath.isNotBlank() && rootProject.file(keystorePath).exists()) {
     android.signingConfigs.create("release") {
         storeFile = rootProject.file(keystorePath)
-        storePassword = sigProps.getProperty("signing.store.password")
-        keyAlias = sigProps.getProperty("signing.key.alias")
-        keyPassword = sigProps.getProperty("signing.key.password")
+        storePassword = prop("signing.store.password")
+        keyAlias = prop("signing.key.alias")
+        keyPassword = prop("signing.key.password")
     }
     android.buildTypes["release"].signingConfig = android.signingConfigs["release"]
 }
