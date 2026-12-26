@@ -319,7 +319,13 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         val useTools = s.agentMode && tools.list().isNotEmpty()
         val maxSteps = s.maxAgentSteps.coerceIn(1, 16)
         var gotFinalAnswer = false
-        val maxOut = ModelLimits.effectiveMaxOutput(s.maxOutputTokens, s.maxTokens, s.model)
+        // 标准模式：不套用模型表输出上限，直接用配置的 maxTokens（默认 10,000,000）；
+        // Agent 模式：保留表上限，限制每步输出。
+        val maxOut = if (useTools) {
+            ModelLimits.effectiveMaxOutput(s.maxOutputTokens, s.maxTokens, s.model)
+        } else {
+            s.maxTokens.coerceAtLeast(1)
+        }
         val requestSettings = s.copy(maxTokens = maxOut)
 
         for (step in 1..maxSteps) {
