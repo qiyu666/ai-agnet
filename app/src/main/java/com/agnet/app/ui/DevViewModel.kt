@@ -5,8 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.agnet.app.App
 import com.agnet.app.dev.RootfsPresets
 import com.agnet.app.dev.Shell
-import com.agnet.app.dev.Pty
-import com.agnet.app.dev.PtySession
+import com.agnet.app.dev.ShellSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,8 +47,8 @@ class DevViewModel(private val app: App) : ViewModel() {
     private val _ui = MutableStateFlow(DevUiState())
     val ui: StateFlow<DevUiState> = _ui.asStateFlow()
     private var installJob: Job? = null
-    private var pty: PtySession? = null
-    private var ptyRoot: String = ""
+    private var session: ShellSession? = null
+    private var sessionRoot: String = ""
 
     init {
         _ui.update { it.copy(prootAvailable = Shell.prootBinary(app) != null) }
@@ -62,8 +61,8 @@ class DevViewModel(private val app: App) : ViewModel() {
     }
 
     override fun onCleared() {
-        pty?.destroy()
-        pty = null
+        session?.destroy()
+        session = null
         super.onCleared()
     }
 
@@ -146,7 +145,7 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     fun setActive(name: String) {
         app.settings.update { it.copy(activeRoot = name) }
-        killPty()
+        killSession()
         _ui.update { it.copy(activeRoot = name) }
         refresh()
     }
@@ -156,7 +155,7 @@ class DevViewModel(private val app: App) : ViewModel() {
             val ok = withContext(Dispatchers.IO) { app.rootfs.delete(name) }
             if (app.settings.settings.value.activeRoot == name) {
                 app.settings.update { it.copy(activeRoot = "") }
-                killPty()
+                killSession()
                 _ui.update { it.copy(termText = trimTerm(it.termText + "\n（rootfs 已删除，终端已停止）\n")) }
             }
             _ui.update { it.copy(status = if (ok) "已删除 $name" else "删除失败：$name") }
@@ -169,87 +168,80 @@ class DevViewModel(private val app: App) : ViewModel() {
     /** 清屏（shell 继续运行）。 */
     fun clearOutput() = _ui.update { it.copy(termText = "") }
 
-    // ------------------------------------------------------------ PTY 终端
+    // ------------------------------------------------------------ 持久 shell 终端
 
     /** 把输入框里的一行发给持久 shell（Enter / 发送键）。 */
     fun sendTermLine() {
         val line = _ui.value.command
         if (line.isEmpty()) return
         _ui.update { it.copy(command = "") }
-        val session = ensurePty() ?: return
-        session.send(line + "\n")
-    }
-
-    /** 发 ⌃C（SIGINT）给前台进程组。 */
-    fun termStop() {
-        val s = pty
-        if (s != null && s.isAlive) s.sendCtrlC()
-        else appendTerm("（没有运行中的 shell，先发送一条命令启动）\n")
+        val s = ensureSession() ?: return
+        s.send(line)
     }
 
     /** 重启 shell：终止旧会话、清屏，再开一个新的。 */
     fun termRestart() {
-        killPty()
+        killSession()
         _ui.update { it.copy(termText = "") }
-        ensurePty()
+        ensureSession()
     }
 
-    private fun killPty() {
-        pty?.destroy()
-        pty = null
-        ptyRoot = ""
+    private fun killSession() {
+        session?.destroy()
+        session = null
+        sessionRoot = ""
         _ui.update { it.copy(termAlive = false, termShell = "") }
     }
 
-    /** 需要时用当前默认 rootfs 起一个新的 PTY shell；起不来就提示并返回 null。 */
-    private fun ensurePty(): PtySession? {
+    /** 需要时用当前默认 rootfs 起一个新的持久 shell；起不来就提示并返回 null。 */
+    private fun ensureSession(): ShellSession? {
         val active = app.settings.settings.value.activeRoot
         val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
         if (rootfs == null || !rootfs.isDirectory) {
             appendTerm("\n还没有可用的 rootfs，请先在上方下载并安装一个。\n")
             return null
         }
-        if (pty?.isAlive != true || ptyRoot != active) killPty()
-        if (pty == null) {
-            val created = Pty.start(
+        if (session?.isAlive != true || sessionRoot != active) killSession()
+        if (session == null) {
+            val created = ShellSession.start(
                 app,
                 rootfs,
                 app.workDir(),
-                onChunk = ::onPtyChunk,
-                onExit = ::onPtyExit
+                onChunk = ::onSessionChunk,
+                onExit = ::onSessionExit
             )
             if (created == null) {
-                appendTerm("\n（终端启动失败：内置 proot 不可用，或系统拒绝了 PTY；仅 arm64 设备支持）\n")
+                appendTerm("\n（终端启动失败：内置 proot 不可用；仅 arm64 设备支持）\n")
                 return null
             }
-            pty = created
-            ptyRoot = active
+            session = created
+            sessionRoot = active
             _ui.update {
                 it.copy(
                     termAlive = true,
                     termShell = active,
-                    termText = trimTerm(it.termText + "\n[PTY shell · /bin/sh -l @ $active · cwd /root/workspace]\n")
+                    termText = trimTerm(it.termText + "\n[持久 shell · /bin/sh @ $active · cwd /root/workspace]\n")
                 )
             }
         }
-        return pty
+        return session
     }
 
-    private fun onPtyChunk(s: String) {
+    private fun onSessionChunk(s: String) {
         viewModelScope.launch {
             _ui.update { it.copy(termText = trimTerm(it.termText + s)) }
         }
     }
 
-    private fun onPtyExit() {
+    private fun onSessionExit() {
         viewModelScope.launch {
-            pty = null
-            ptyRoot = ""
+            session = null
+            sessionRoot = ""
             _ui.update {
                 it.copy(
                     termAlive = false,
                     termShell = "",
-                    termText = trimTerm(it.termText + "\n（shell 已退出；再发送命令会自动开新 shell）\n")
+                    termText = trimTerm(it.termText + "\n（shell 已退出；再发送命令会自动开新的）\n")
                 )
             }
         }

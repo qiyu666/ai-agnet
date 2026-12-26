@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -337,7 +336,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
     val p = LocalPalette.current
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("终端（PTY）", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            Text("终端（持久 shell）", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f))
             if (ui.termAlive) {
                 Surface(
@@ -366,7 +365,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
                         vm.setCommand(v)
                     }
                 },
-                keyboardOptions = KeyboardOptions(imeOptions = ImeOptions(imeAction = ImeAction.Send)),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onDone = { vm.sendTermLine() }),
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("输入命令，回车发送", color = p.sub, fontSize = 13.sp) },
@@ -398,13 +397,13 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TermBtn("停止 ⌃C", ui.termAlive) { vm.termStop() }
             TermBtn("重启 shell") { vm.termRestart() }
             TermBtn("清屏") { vm.clearOutput() }
         }
         Spacer(Modifier.height(6.dp))
         Hint(
-            "持久交互式 shell：目录、环境和历史都保留，输出实时流式显示。" +
+            "同一 shell 进程跨命令保留目录与环境；输出实时显示。" +
+                "非真终端（无提示符），命令卡住时用「重启 shell」。" +
                 "下方 Git 面板与 AI 的 execute_shell 仍走一次性执行。"
         )
     }
