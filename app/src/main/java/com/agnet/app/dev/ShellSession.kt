@@ -286,7 +286,7 @@ class ShellSession internal constructor(
         /**
          * 在 [rootfs] 里起一个持久 `/bin/sh` 会话，工作目录 /root/workspace。
          * guest 命令为 `ptyhost /bin/sh -i`（真 pty；ptmx 不可用时 ptyhost 自动退回管道模式）。
-         * 返回 null：内置 proot 不可用 / rootfs 不存在 / 进程启动失败。
+         * 返回 null：内置容器运行时（tawcroot/proot）不可用 / rootfs 不存在 / 进程启动失败。
          */
         fun start(
             context: Context,
@@ -296,35 +296,18 @@ class ShellSession internal constructor(
             onErr: (String) -> Unit,
             onExit: () -> Unit
         ): ShellSession? {
-            val proot = Shell.prootBinary(context) ?: return null
+            val rt = Shell.runtime(context) ?: return null
             if (!rootfs.isDirectory) return null
             workspace.mkdirs()
-            val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
             // ptyhost（静态 aarch64）从 jniLibs 拷到 guest 可见的 workspace/.bin/
             val ptyHost = deployPtyHost(context, workspace)
             val guestCmd = if (ptyHost != null) listOf(ptyHost, "/bin/sh", "-i") else listOf("/bin/sh")
-            val argv = listOf(
-                proot.absolutePath,
-                "-r", rootfs.absolutePath,
-                "-0",
-                "-b", "/dev",
-                "-b", "/proc",
-                "-b", "/sys",
-                "-b", "/dev/urandom:/dev/random",
-                "-b", "${workspace.absolutePath}:/root/workspace",
-                "-w", "/root/workspace"
-            ) + guestCmd
-            val pb = ProcessBuilder(argv).directory(context.filesDir)
+            val argv = Shell.buildArgv(rt, rootfs, workspace, guestCmd)
+            val pb = ProcessBuilder(argv).directory(Shell.hostCwd(rt, context, workspace))
             pb.environment().apply {
-                put("PROOT_TMP_DIR", tmpDir.absolutePath)
-                put("PROOT_NO_SECCOMP", "1")
-                put("HOME", "/root")
-                put("TERM", "xterm")
-                put("LANG", "C.UTF-8")
-                put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-                // 兜底提示符：裸 pty termios 下部分 shell 启动慢/初始化不出提示符；
-                // 环境变量默认值，用户 .profile/.bashrc 里自己设过的 PS1 会覆盖它
-                put("PS1", "# ")
+                // 容器 env：tawcroot 用 TMPDIR=/tmp，proot 用 PROOT_TMP_DIR/PROOT_NO_SECCOMP（见 Shell.containerEnv）；
+                // 兜底 PS1：裸 pty termios 下部分 shell 启动慢/初始化不出提示符，用户 .profile/.bashrc 里设过的会覆盖
+                putAll(Shell.containerEnv(context, rt, true))
             }
             val proc = try {
                 pb.start()

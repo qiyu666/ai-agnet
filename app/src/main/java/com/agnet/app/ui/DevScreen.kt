@@ -164,11 +164,11 @@ private fun RootfsCard(ui: DevUiState, vm: DevViewModel) {
         Spacer(Modifier.height(4.dp))
         Hint(
             "AI 会在这个 Linux 环境里执行终端命令；工作区在 Linux 中挂载为 /root/workspace。" +
-                "内置 proot 只支持 arm64 设备。"
+                "内置容器运行时（tawcroot/proot）只支持 arm64 设备。"
         )
         if (!ui.prootAvailable) {
             Spacer(Modifier.height(6.dp))
-            Text("当前设备内置 proot 不可用（仅 arm64 设备支持）。", color = p.warn, fontSize = 11.sp)
+            Text("当前设备内置容器运行时不可用（仅 arm64 设备支持）。", color = p.warn, fontSize = 11.sp)
         }
         Spacer(Modifier.height(10.dp))
         if (ui.roots.isEmpty()) {

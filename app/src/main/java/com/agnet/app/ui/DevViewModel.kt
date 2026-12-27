@@ -74,7 +74,7 @@ class DevViewModel(private val app: App) : ViewModel() {
     private fun termView(id: String): String = (tabBase[id] ?: "") + (tabPending[id] ?: "")
 
     init {
-        _ui.update { it.copy(prootAvailable = Shell.prootBinary(app) != null) }
+        _ui.update { it.copy(prootAvailable = Shell.runtime(app) != null) }
         viewModelScope.launch {
             app.settings.settings.collect { s ->
                 _ui.update { it.copy(activeRoot = s.activeRoot) }
@@ -99,7 +99,7 @@ class DevViewModel(private val app: App) : ViewModel() {
                         RootfsUi(r.name, r.label, human(r.sizeBytes), r.active)
                     },
                     activeRoot = active,
-                    prootAvailable = Shell.prootBinary(app) != null
+                    prootAvailable = Shell.runtime(app) != null
                 )
             }
         }
@@ -374,7 +374,7 @@ class DevViewModel(private val app: App) : ViewModel() {
             onExit = { onTabExit(id) }
         )
         if (created == null) {
-            appendTabTerm(id, "（${tab.root} 终端启动失败：内置 proot 不可用；仅 arm64 设备支持）\n")
+            appendTabTerm(id, "（${tab.root} 终端启动失败：内置容器运行时不可用；仅 arm64 设备支持）\n")
             return null
         }
         tabSessions[id] = created

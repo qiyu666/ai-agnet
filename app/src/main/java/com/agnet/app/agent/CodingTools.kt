@@ -330,8 +330,8 @@ class ShellTool(private val app: App) : AgentTool {
                     installed.joinToString("、") { it.name } + " 设为默认。"
             }
         }
-        if (Shell.prootBinary(app) == null) {
-            return "内置 proot 在当前设备不可用（需要 arm64 设备）。"
+        if (Shell.runtime(app) == null) {
+            return "内置容器运行时在当前设备不可用（需要 arm64 设备）。"
         }
         val result = Shell.runProot(app, rootfs, app.wsDir(), command, timeout)
         return result.render(16000)
