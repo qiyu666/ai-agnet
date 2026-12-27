@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -162,24 +164,49 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             )
         }
 
-        // 隐藏焦点框（占位 1dp，不可见）：承接软键盘输入
-        BasicTextField(
-            value = ui.command,
-            onValueChange = { v ->
-                if (v.endsWith("\n")) {
-                    vm.setCommand(v.dropLast(1))
-                    vm.termEnter()
-                } else {
-                    vm.setCommand(v)
-                }
-            },
-            singleLine = true,
-            modifier = Modifier
-                .focusRequester(focusRequester)
-                .size(1.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onDone = { vm.termEnter() })
-        )
+        // 输入预览行（可见无边框，终端色；点它同样弹键盘）
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+                .clickable(
+                    indication = null,
+                    interactionSource = outputInteraction,
+                    onClick = { showKeyboard() }
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "λ",
+                color = fg,
+                fontSize = 14.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold
+            )
+            BasicTextField(
+                value = ui.command,
+                onValueChange = { v ->
+                    if (v.endsWith("\n")) {
+                        vm.setCommand(v.dropLast(1))
+                        vm.termEnter()
+                    } else {
+                        vm.setCommand(v)
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier
+                    .focusRequester(focusRequester)
+                    .weight(1f),
+                textStyle = LocalTextStyle.current.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    color = fg
+                ),
+                cursorBrush = SolidColor(fg),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onDone = { vm.termEnter() })
+            )
+        }
 
         // 额外键位（Termux extra-keys 风格）
         val keyBg = fg.copy(alpha = 0.08f)
