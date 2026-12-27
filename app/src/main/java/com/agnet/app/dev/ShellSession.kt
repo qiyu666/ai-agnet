@@ -62,11 +62,15 @@ class ShellSession internal constructor(
 
     /** 向 shell 发一行命令（自动补回车）。会话已死则静默。 */
     fun send(line: String) {
-        if (!isAlive) return
+        raw(line + "\n")
+    }
+
+    /** 原样写入（不补回车）：逐字实时转发 / 控制序列。 */
+    fun raw(text: String) {
+        if (!isAlive || text.isEmpty()) return
         runCatching {
             val out = process.outputStream
-            out.write(line.encodeToByteArray())
-            out.write('\n'.code)
+            out.write(text.encodeToByteArray())
             out.flush()
         }
     }
@@ -150,6 +154,9 @@ class ShellSession internal constructor(
         private var pendingCr = false
         /** 转义状态机：0=无 1=刚见 ESC 2=CSI 3=OSC 4=charset 指定（再吃 1 字符）。 */
         private var esc = 0
+        /** 退格状态：上一字符是 BS / 擦除回显的空格（BS SP BS 序列）。 */
+        private var bsSeen = false
+        private var overwrite = false
 
         /** 喂入一段原始字节，返回 (已提交行文本, 悬挂行)。 */
         fun feed(buf: ByteArray, n: Int): Pair<String, String> {
@@ -203,18 +210,47 @@ class ShellSession internal constructor(
                     else -> {
                         when {
                             b == 0x1B -> esc = 1
-                            b == 0x0D -> pendingCr = true // 行内覆盖待命
+                            b == 0x08 -> {
+                                // 退格：行规程擦除回显(BS SP BS)或裸 BS
+                                if (overwrite) {
+                                    overwrite = false // BS SP BS 收尾：保留擦除空格，不删
+                                } else {
+                                    if (cur.isNotEmpty()) cur.deleteAt(cur.length - 1)
+                                    bsSeen = true
+                                }
+                            }
+                            b == 0x0D -> {
+                                pendingCr = true // 行内覆盖待命
+                                bsSeen = false
+                                overwrite = false
+                            }
                             b == 0x0A -> {
                                 commit(out)
                                 pendingCr = false
+                                bsSeen = false
+                                overwrite = false
                             }
-                            b in 1..8 || b in 14..31 -> Unit // 丢控制字符（保留 \t）
+                            b == 0x20 -> {
+                                // 紧跟 BS 的空格 = 擦除回显覆盖位
+                                if (pendingCr) {
+                                    cur.setLength(0)
+                                    pendingCr = false
+                                }
+                                cur.append(' ')
+                                overwrite = bsSeen
+                                bsSeen = false
+                            }
+                            b in 1..7 || b in 14..31 -> {
+                                bsSeen = false
+                                overwrite = false
+                            } // 丢控制字符（保留 \t）
                             else -> {
                                 if (pendingCr) {
                                     cur.setLength(0) // 覆盖：丢弃旧行内容
                                     pendingCr = false
                                 }
                                 cur.append(decoded[i])
+                                bsSeen = false
                             }
                         }
                         i++
@@ -292,21 +328,31 @@ class ShellSession internal constructor(
             return session
         }
 
-        /** 把 jniLibs 里的 ptyhost 部署到 [workspace]/.bin/ptyhost，返回 guest 路径；失败返回 null（退回无 pty 的旧模式）。 */
+        /** 把 jniLibs 里的 ptyhost 部署到 [workspace]/.bin/ptyhost，返回 guest 路径；失败返回 null（退回无 pty 的旧模式）。按内容哈希判断是否需要更新，避免"同尺寸旧版"残留。 */
         private fun deployPtyHost(context: Context, workspace: File): String? {
             return try {
                 val src = File(context.applicationInfo.nativeLibraryDir, "libptyhost.so")
                 if (!src.isFile) return null
                 val target = File(workspace, ".bin/ptyhost")
-                target.parentFile?.mkdirs()
-                if (!target.isFile || target.length() != src.length()) {
+                val marker = File(workspace, ".bin/.ptyhost.sha1")
+                val sha = sha1(src)
+                if (!target.isFile || marker.takeIf { it.isFile }?.readText() != sha) {
+                    target.parentFile?.mkdirs()
                     src.copyTo(target, overwrite = true)
+                    marker.parentFile?.mkdirs()
+                    marker.writeText(sha)
                 }
                 target.setExecutable(true, false)
                 "/root/workspace/.bin/ptyhost"
             } catch (e: Exception) {
                 null
             }
+        }
+
+        private fun sha1(f: File): String {
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            java.io.FileInputStream(f).use { ins -> md.update(ins.readBytes()) }
+            return md.digest().joinToString("") { "%02x".format(it) }
         }
     }
 }

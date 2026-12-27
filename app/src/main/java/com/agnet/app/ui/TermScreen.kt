@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -187,11 +188,15 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             }
         }
 
-        // 提示符行：紧跟标签页下方（输入即打在这一行，⏎ 发送）
+        // 输入行：真 pty 模式隐藏（按键实时转发，tty 回显直接出现在输出底部提示符后，Termux 式）；
+        // 管道回退模式保留可见输入行
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+                .then(
+                    if (ui.termPtyMode) Modifier.height(0.dp)
+                    else Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+                )
                 .clickable(
                     indication = null,
                     interactionSource = outputInteraction,
@@ -199,13 +204,15 @@ fun TermScreen(app: App, onBack: () -> Unit) {
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "#",
-                color = fg,
-                fontSize = 14.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
+            if (!ui.termPtyMode) {
+                Text(
+                    text = "#",
+                    color = fg,
+                    fontSize = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             BasicTextField(
                 value = ui.command,
                 onValueChange = { v ->
@@ -213,7 +220,7 @@ fun TermScreen(app: App, onBack: () -> Unit) {
                         vm.setCommand(v.dropLast(1))
                         vm.termEnter()
                     } else {
-                        vm.setCommand(v)
+                        vm.liveInput(v)
                     }
                 },
                 singleLine = true,

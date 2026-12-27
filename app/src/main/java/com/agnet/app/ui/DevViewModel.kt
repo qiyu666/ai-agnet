@@ -49,6 +49,8 @@ data class DevUiState(
     val termText: String = "",
     /** 当前标签是否有存活的 shell。 */
     val termAlive: Boolean = false,
+    /** 当前标签的会话是否确认为真 pty（false = 管道回退，UI 保留顶部输入行）。 */
+    val termPtyMode: Boolean = false,
     /** 打开的标签页列表。 */
     val termTabs: List<TermTabUi> = emptyList()
 )
@@ -190,12 +192,16 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     private fun currentTab(): TermTab? = tabs.firstOrNull { it.id == activeTab }
 
+    /** 标签 [id] 的会话是否确认为真 pty（未确认/管道回退 = false）。 */
+    private fun termPty(id: String): Boolean = tabSessions[id]?.let { it.ptyConfirmed && it.ptyMode } ?: false
+
     private fun syncUi() {
         val buf = termView(activeTab)
         _ui.update {
             it.copy(
                 termText = trimTerm(buf),
                 termAlive = tabSessions[activeTab]?.isAlive == true,
+                termPtyMode = termPty(activeTab),
                 termTabs = tabs.map { t ->
                     TermTabUi(t.id, t.title, t.id == activeTab)
                 }
@@ -216,7 +222,10 @@ class DevViewModel(private val app: App) : ViewModel() {
     /** 切换标签（会话懒启动：首次切到/首次发命令时开 shell）。 */
     fun switchTermTab(id: String) {
         if (id == activeTab || tabs.none { it.id == id }) return
+        val old = activeTab
         activeTab = id
+        // pty 模式输入是逐字实时转发的，标签各自的 pty 行内容不同 → 切标签清镜像
+        if (termPty(old) || termPty(id)) _ui.update { it.copy(command = "") }
         syncUi()
         ensureTabSession(id)
     }
@@ -232,6 +241,7 @@ class DevViewModel(private val app: App) : ViewModel() {
         if (activeTab == id) {
             activeTab = tabs.getOrNull((idx - 1).coerceAtLeast(0))?.id
                 ?: (tabs.lastOrNull()?.id ?: "")
+            _ui.update { it.copy(command = "") }
         }
         syncUi()
     }
@@ -256,9 +266,9 @@ class DevViewModel(private val app: App) : ViewModel() {
     }
 
     /**
-     * 把输入框里的一行发给当前标签的 shell（Enter / 发送键）。
-     * 真 pty 模式下 tty 自己回显，不再手动补 `# 命令`；管道回退模式才手动回显。
-     * 模式标记未到达（会话刚启动的窗口期）就等标记再决定，避免重复/错漏回显。
+     * 回车 / 发送键：
+     * - 真 pty 模式：字符已随键击实时转发，回车只需提交（发裸 \n，tty 自己回显提交行）
+     * - 管道回退模式：整行发送 + 手动回显 `# 命令`
      */
     fun sendTermLine() {
         val line = _ui.value.command
@@ -266,20 +276,48 @@ class DevViewModel(private val app: App) : ViewModel() {
         _ui.update { it.copy(command = "") }
         val s = ensureTabSession(activeTab) ?: return
         val id = activeTab
-        s.send(line)
-        if (s.ptyConfirmed) {
-            if (!s.ptyMode) appendTabTerm(id, "# $line\n")
-        } else {
-            viewModelScope.launch {
-                try {
-                    withTimeout(400) {
-                        while (!s.ptyConfirmed) delay(20)
+        when {
+            s.ptyConfirmed && s.ptyMode -> s.raw("\n")
+            s.ptyConfirmed -> {
+                s.raw(line + "\n")
+                appendTabTerm(id, "# $line\n")
+            }
+            else -> {
+                // 模式标记未到达（会话刚启动的窗口期）：先发出去，确认后再决定是否补手动回显
+                s.raw(line + "\n")
+                viewModelScope.launch {
+                    try {
+                        withTimeout(400) {
+                            while (!s.ptyConfirmed) delay(20)
+                        }
+                    } catch (_: TimeoutCancellationException) {
                     }
-                } catch (_: TimeoutCancellationException) {
+                    if (!s.ptyMode) appendTabTerm(id, "# $line\n")
                 }
-                if (!s.ptyMode) appendTabTerm(id, "# $line\n")
             }
         }
+    }
+
+    /**
+     * 实时输入（Termux 式）：真 pty 模式把本键击的差异字符立刻转发给 shell，
+     * tty 回显使文字直接出现在输出底部提示符后面；管道模式只累计到输入框。
+     * [v] 是输入框新全文，差异对旧文计算（追加 / 退格 / 整段替换）。
+     */
+    fun liveInput(v: String) {
+        val old = _ui.value.command
+        if (v == old || activeTab.isBlank()) {
+            if (v != old) _ui.update { it.copy(command = v) }
+            return
+        }
+        _ui.update { it.copy(command = v) }
+        val s = tabSessions[activeTab] ?: return
+        if (!(s.ptyConfirmed && s.ptyMode)) return
+        val delta = when {
+            v.startsWith(old) -> v.substring(old.length)
+            old.startsWith(v) -> "\u007F".repeat(old.length - v.length)
+            else -> "\u007F".repeat(old.length) + v // 中段替换：先抹掉整行再重发
+        }
+        if (delta.isNotEmpty()) s.raw(delta)
     }
 
     /** 重启当前标签的 shell：终止该会话、清输出，再开一个新的。 */
@@ -288,20 +326,27 @@ class DevViewModel(private val app: App) : ViewModel() {
         tabSessions.remove(activeTab)?.destroy()
         tabBase[activeTab] = ""
         tabPending[activeTab] = ""
-        _ui.update { it.copy(termText = "") }
+        _ui.update { it.copy(termText = "", command = "") }
         ensureTabSession(activeTab)
     }
 
-    /** 发原始控制序列给当前标签的会话（全屏终端键位：ESC / ⌃C / 方向键等）。 */
+    /** 发原始控制序列给当前标签的会话（全屏终端键位：ESC / ⌃C / 方向键等）。⌃C 会杀掉 pty 当前行，输入镜像同步清空。 */
     fun sendRaw(seq: String) {
         if (activeTab.isBlank()) return
-        ensureTabSession(activeTab)?.send(seq)
+        ensureTabSession(activeTab)?.raw(seq)
+        if (seq == "\u0003" && termPty(activeTab)) {
+            _ui.update { it.copy(command = "") }
+        }
     }
 
-    /** 键位里的普通字符（/、—）：追加到输入框。 */
-    fun appendInput(v: String) = _ui.update { it.copy(command = it.command + v) }
+    /** 键位里的普通字符（/、—）：追加到输入框；真 pty 模式同时实时转发给 shell。 */
+    fun appendInput(v: String) {
+        _ui.update { it.copy(command = it.command + v) }
+        val s = tabSessions[activeTab]
+        if (s != null && s.ptyConfirmed && s.ptyMode) s.raw(v)
+    }
 
-    /** ⏎ 键：输入框有内容就发送该行，否则发裸换行。 */
+    /** ⏎ 键：输入框有内容就提交该行（pty 模式 = 发裸 \n），否则发裸换行。 */
     fun termEnter() {
         if (_ui.value.command.isNotEmpty()) sendTermLine() else sendRaw("\n")
     }
@@ -338,6 +383,7 @@ class DevViewModel(private val app: App) : ViewModel() {
             _ui.update {
                 it.copy(
                     termAlive = true,
+                    termPtyMode = termPty(id),
                     termText = trimTerm(termView(id))
                 )
             }
@@ -361,7 +407,15 @@ class DevViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             tabBase[id] = trimTerm((tabBase[id] ?: "") + s)
             if (id == activeTab) {
-                _ui.update { it.copy(termText = trimTerm(termView(id))) }
+                val m = termPty(id)
+                // 标记刚到达 pty 模式、且输入框还有标记前敲的字：补发给 pty（tty 回显接管显示）
+                if (m && _ui.value.command.isNotEmpty()) {
+                    val pending = _ui.value.command
+                    _ui.update { it.copy(command = "", termText = trimTerm(termView(id)), termPtyMode = m) }
+                    tabSessions[id]?.raw(pending)
+                } else {
+                    _ui.update { it.copy(termText = trimTerm(termView(id)), termPtyMode = m) }
+                }
             }
         }
     }
@@ -375,6 +429,8 @@ class DevViewModel(private val app: App) : ViewModel() {
                 _ui.update {
                     it.copy(
                         termAlive = false,
+                        termPtyMode = false,
+                        command = "",
                         termText = trimTerm(termView(id))
                     )
                 }

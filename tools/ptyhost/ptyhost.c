@@ -50,11 +50,21 @@ int main(int argc, char **argv) {
     cfmakeraw(&tio);
     /* cooked + 回显 + ^C: 像真实终端一样回显输入、⌃C 发 SIGINT */
     tio.c_iflag |= ICRNL | BRKINT;
-    tio.c_lflag |= ICANON | ECHO | ISIG | IEXTEN;
+    tio.c_lflag |= ICANON | ECHO | ECHOE | ECHOCTL | ISIG | IEXTEN;
     tio.c_oflag |= OPOST | ONLCR;
-    tio.c_cc[VEOF] = 4;
+    /* cfmakeraw 会清空 c_cc，逐个还原成 stty 默认值 */
+    tio.c_cc[VINTR] = 3;   /* ^C: SIGINT(打断前台命令) */
+    tio.c_cc[VQUIT] = 19;  /* ^_ */
+    tio.c_cc[VERASE] = 127;/* DEL: 退格擦除 */
+    tio.c_cc[VKILL] = 21;  /* ^U: 整行擦除 */
+    tio.c_cc[VEOF] = 4;    /* ^D */
     tio.c_cc[VEOL] = 0;
     tio.c_cc[VEOL2] = 4;
+    tio.c_cc[VSUSP] = 26;  /* ^Z */
+    tio.c_cc[VSTART] = 18; /* ^Q */
+    tio.c_cc[VSTOP] = 20;  /* ^S */
+    tio.c_cc[VDISCARD] = 0;
+    tio.c_cc[VLNEXT] = 22;
     tio.c_cc[VMIN] = 1;
     tio.c_cc[VTIME] = 0;
     memset(&ws, 0, sizeof ws);
@@ -86,7 +96,7 @@ int main(int argc, char **argv) {
             struct timeval tv;
             FD_ZERO(&rfds);
             FD_SET(gatefd[0], &rfds);
-            tv.tv_sec = 5;
+            tv.tv_sec = 30; // proot 冷启动下首个输出(提示符)可能来得很慢; 超时后放行不影响正确性
             tv.tv_usec = 0;
             int rc = select(gatefd[0] + 1, &rfds, NULL, NULL, &tv);
             if (rc > 0) {

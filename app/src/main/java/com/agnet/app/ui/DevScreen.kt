@@ -357,12 +357,12 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel, onOpenTerm: () -> Unit
             OutlinedTextField(
                 value = ui.command,
                 onValueChange = { v ->
-                    // 物理回车也会把 \n 塞进来：去掉并直接发送
+                    // 物理回车也会把 \n 塞进来：去掉并直接发送；其余实时转发（pty 模式 tty 即时回显）
                     if (v.endsWith("\n")) {
                         vm.setCommand(v.dropLast(1))
                         vm.sendTermLine()
                     } else {
-                        vm.setCommand(v)
+                        vm.liveInput(v)
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
