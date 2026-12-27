@@ -1,0 +1,122 @@
+/* ptyhost: 在 rootfs 内给交互 shell 分配真 pty。
+ * 用法: ptyhost <cmd> [args...]
+ * 成功: openpty + fork, 子进程 setsid/TIOCSCTTY 后 exec <cmd>;
+ *       父进程中继 master->stdout, 另一个子进程中继 stdin->master。
+ * 失败(openpty 不可用, 如 /dev/ptmx 被禁): 直接 exec <cmd> 退回管道模式。
+ * 静态 aarch64 构建, 随 APK 资产分发, 由 Agentic 拷到 /root/workspace/bin/。
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <signal.h>
+#include <pty.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+
+#define BUFSZ 8192
+
+static int relay_in(int master) {
+    char buf[BUFSZ];
+    for (;;) {
+        ssize_t n = read(0, buf, sizeof buf);
+        if (n <= 0) break;
+        off_t off = 0;
+        while (off < n) {
+            ssize_t w = write(master, buf + off, n - off);
+            if (w <= 0) { if (errno == EINTR) continue; break; }
+            off += w;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: ptyhost <cmd> [args...]\n");
+        return 64;
+    }
+    /* 命令在 argv[1] 起; argv[0] 是 ptyhost 自身, 不能 exec 它。 */
+    char **cargv = argv + 1;
+    int master = -1, slave = -1;
+    struct termios tio;
+    struct winsize ws;
+    memset(&tio, 0, sizeof tio);
+    cfmakeraw(&tio);
+    /* cooked + 回显 + ^C: 像真实终端一样回显输入、⌃C 发 SIGINT */
+    tio.c_iflag |= ICRNL | BRKINT;
+    tio.c_lflag |= ICANON | ECHO | ISIG | IEXTEN;
+    tio.c_oflag |= OPOST | ONLCR;
+    tio.c_cc[VEOF] = 4;
+    tio.c_cc[VEOL] = 0;
+    tio.c_cc[VEOL2] = 4;
+    tio.c_cc[VMIN] = 1;
+    tio.c_cc[VTIME] = 0;
+    memset(&ws, 0, sizeof ws);
+    ws.ws_row = 24;
+    ws.ws_col = 80;
+    if (openpty(&master, &slave, NULL, &tio, &ws) != 0) {
+        /* 设备不允许 pty → 退回普通管道模式(行为同旧版持久 shell) */
+        fputs("PTY0\n", stderr);
+        fflush(stderr);
+        execvp(cargv[0], cargv);
+        fprintf(stderr, "ptyhost: exec %s: %s\n", cargv[0], strerror(errno));
+        return 127;
+    }
+    fputs("PTY1\n", stderr);
+    fflush(stderr);
+    pid_t pump = fork();
+    if (pump == 0) {
+        /* 输入中继: app 管道 stdin → pty master */
+        close(slave);
+        relay_in(master);
+        close(master);
+        _exit(0);
+    }
+    if (pump < 0) {
+        close(master);
+        close(slave);
+        return 1;
+    }
+    pid_t shell = fork();
+    if (shell == 0) {
+        /* 交互 shell 跑在 pty slave 上 */
+        close(master);
+        setsid();
+        ioctl(slave, TIOCSCTTY, 0);
+        dup2(slave, 0);
+        dup2(slave, 1);
+        dup2(slave, 2);
+        if (slave > 2) close(slave);
+        execvp(cargv[0], cargv);
+        fprintf(stderr, "ptyhost: exec %s: %s\n", cargv[0], strerror(errno));
+        _exit(127);
+    }
+    /* 父进程: pty master → app 管道 stdout。master EOF(= 所有 slave 关闭 = shell 退出)即停。 */
+    close(slave);
+    {
+        char buf[BUFSZ];
+        int stop = 0;
+        for (;;) {
+            ssize_t n = read(master, buf, sizeof buf);
+            if (n <= 0) break;
+            off_t off = 0;
+            while (off < n) {
+                ssize_t w = write(1, buf + off, n - off);
+                if (w <= 0) { if (errno == EINTR) continue; stop = 1; break; }
+                off += w;
+            }
+            if (stop) break; /* stdout 被关闭(端点断开), 停止中继 */
+        }
+        close(master);
+    }
+    /* shell 已退出: 杀掉输入中继避免 waitpid 死锁, 再收尸后返回(触发 app onExit)。 */
+    kill(pump, SIGKILL);
+    int status;
+    waitpid(pump, &status, 0);
+    waitpid(shell, &status, 0);
+    return 0;
+}

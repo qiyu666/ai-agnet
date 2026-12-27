@@ -244,12 +244,14 @@ class DevViewModel(private val app: App) : ViewModel() {
         _ui.update { it.copy(termText = "") }
     }
 
-    /** 把输入框里的一行发给当前标签的 shell（Enter / 发送键）。 */
+    /** 把输入框里的一行发给当前标签的 shell（Enter / 发送键）；管道回退模式下手动回显 `# 命令`。 */
     fun sendTermLine() {
         val line = _ui.value.command
         if (line.isEmpty() || activeTab.isBlank()) return
         _ui.update { it.copy(command = "") }
-        ensureTabSession(activeTab)?.send(line)
+        val s = ensureTabSession(activeTab) ?: return
+        if (!s.ptyMode) appendTabTerm(activeTab, "# $line\n")
+        s.send(line)
     }
 
     /** 重启当前标签的 shell：终止该会话、清输出，再开一个新的。 */
@@ -359,7 +361,7 @@ class DevViewModel(private val app: App) : ViewModel() {
         val id = activeTab
         val bufKey = if (id.isNotBlank()) id else app.settings.settings.value.activeRoot
         viewModelScope.launch {
-            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + "λ $cmd\n")
+            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + "# $cmd\n")
             _ui.update { it.copy(running = true, termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(tabBufs[bufKey].orEmpty()) else it.termText) }
         }
         viewModelScope.launch {

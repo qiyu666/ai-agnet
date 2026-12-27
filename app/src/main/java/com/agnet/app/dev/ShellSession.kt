@@ -9,15 +9,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * 持久 shell 会话（非真 PTY）。
+ * 持久 shell 会话（PTY host 模式：guest 内跑 ptyhost，真 pty + 回显 + ⌃C）。
  *
- * 用 [ProcessBuilder] 在 proot rootfs 里起一个 `/bin/sh` 进程并保持其 stdin/stdout 管道，
- * 跨命令共享同一个 shell 进程，因此目录 / 环境 / 已定义变量得以保留；
- * stdout / stderr 经 [onChunk] 实时流出。
- *
- * 说明：非 root 的 Android app 无法创建真 PTY（公开 `android.system.Os` 没有
- * forkpty/openpty，`/dev/ptmx` 亦不可访问）。所以这里是"持久会话"而非交互式 tty：
- * 无 shell 提示符、isatty 为 false、⌃C 打不断前台命令（卡住时用「重启 shell」）。
+ * 用 [ProcessBuilder] 在 proot rootfs 里起一个持久 shell 并保持管道：
+ * - 默认：guest 命令为 `<workspace>/.bin/ptyhost /bin/sh -i`。ptyhost 是随 APK
+ *   分发的静态 aarch64 二进制（jniLibs 里的 libptyhost.so），在 guest 内
+ *   openpty() 分配真 pty（宿主 /dev/ptmx 经 `-b /dev` 直通，非 root app 也可用），
+ *   shell 跑在 slave 上；app 侧照旧走管道中继。因此有真提示符（root 显示 `# `）、
+ *   tty 回显、⌃C 可打断前台命令（行规程 SIGINT）。
+ * - 回退：rootfs 的 /dev/ptmx 不可用时 ptyhost 自动退回管道模式（同旧版），
+ *   并通过 stderr 的 `PTY0` 标记告知（`PTY1` = 真 pty 生效）。
  */
 class ShellSession internal constructor(
     private val process: Process,
@@ -30,6 +31,12 @@ class ShellSession internal constructor(
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
     @Volatile
     private var inEsc = false
+    private val errTail = StringBuilder()
+
+    /** ptyhost 是否报告了真 pty（stderr `PTY1` 标记）；false = 管道回退模式。 */
+    @Volatile
+    var ptyMode = false
+        private set
 
     /** 会话是否仍可用（进程未退出且未被 destroy）。 */
     val isAlive: Boolean get() = alive.get() && process.isAlive
@@ -37,7 +44,7 @@ class ShellSession internal constructor(
     /** 启动两条读线程流式取 stdout / stderr，并监听进程退出。需在 [start] 后调用。 */
     fun start() {
         thread(name = "shell-stdout", isDaemon = true) { pump(process.inputStream) }
-        thread(name = "shell-stderr", isDaemon = true) { pump(process.errorStream) }
+        thread(name = "shell-stderr", isDaemon = true) { pump(process.errorStream, true) }
         thread(name = "shell-exit", isDaemon = true) {
             runCatching { process.waitFor() }
             // 只有"自然退出"才回调；destroy() 已把 alive 置 false
@@ -66,14 +73,41 @@ class ShellSession internal constructor(
         }
     }
 
-    private fun pump(stream: InputStream) {
+    private fun pump(stream: InputStream, stderr: Boolean = false) {
         val buf = ByteArray(4096)
         while (true) {
             val n = runCatching { stream.read(buf) }.getOrNull() ?: break
             if (n <= 0) break
             val s = clean(buf, n)
-            if (s.isNotEmpty()) onChunk(s)
+            if (s.isEmpty()) continue
+            if (stderr) forwardStderr(s) else onChunk(s)
         }
+    }
+
+    /** stderr 走清洗后转发，但过滤 ptyhost 的 `PTY1`/`PTY0` 模式标记并据此置 [ptyMode]。 */
+    private fun forwardStderr(chunk: String) {
+        errTail.append(chunk)
+        val text = errTail.toString()
+        val lastNl = text.lastIndexOf('\n')
+        if (lastNl < 0) return // 半行，攒着
+        val complete = text.substring(0, lastNl)
+        errTail.setLength(0)
+        errTail.append(text.substring(lastNl + 1))
+        val kept = StringBuilder()
+        for (line in complete.split('\n')) {
+            val t = line.trim()
+            when (t) {
+                "PTY1" -> ptyMode = true
+                "PTY0" -> Unit
+                else -> {
+                    if (line.isNotEmpty()) {
+                        if (kept.isNotEmpty()) kept.append('\n')
+                        kept.append(line)
+                    }
+                }
+            }
+        }
+        if (kept.isNotEmpty()) onChunk(kept.toString() + "\n")
     }
 
     /** 把原始输出清洗成可显示文本：UTF-8 增量解码 + 剥离 ANSI + \r\n 归一化。 */
@@ -117,6 +151,7 @@ class ShellSession internal constructor(
     companion object {
         /**
          * 在 [rootfs] 里起一个持久 `/bin/sh` 会话，工作目录 /root/workspace。
+         * guest 命令为 `ptyhost /bin/sh -i`（真 pty；ptmx 不可用时 ptyhost 自动退回管道模式）。
          * 返回 null：内置 proot 不可用 / rootfs 不存在 / 进程启动失败。
          */
         fun start(
@@ -130,6 +165,9 @@ class ShellSession internal constructor(
             if (!rootfs.isDirectory) return null
             workspace.mkdirs()
             val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
+            // ptyhost（静态 aarch64）从 jniLibs 拷到 guest 可见的 workspace/.bin/
+            val ptyHost = deployPtyHost(context, workspace)
+            val guestCmd = if (ptyHost != null) listOf(ptyHost, "/bin/sh", "-i") else listOf("/bin/sh")
             val argv = listOf(
                 proot.absolutePath,
                 "-r", rootfs.absolutePath,
@@ -139,9 +177,8 @@ class ShellSession internal constructor(
                 "-b", "/sys",
                 "-b", "/dev/urandom:/dev/random",
                 "-b", "${workspace.absolutePath}:/root/workspace",
-                "-w", "/root/workspace",
-                "/bin/sh"
-            )
+                "-w", "/root/workspace"
+            ) + guestCmd
             val pb = ProcessBuilder(argv).directory(context.filesDir)
             pb.environment().apply {
                 put("PROOT_TMP_DIR", tmpDir.absolutePath)
@@ -159,6 +196,23 @@ class ShellSession internal constructor(
             val session = ShellSession(proc, onChunk, onExit)
             session.start()
             return session
+        }
+
+        /** 把 jniLibs 里的 ptyhost 部署到 [workspace]/.bin/ptyhost，返回 guest 路径；失败返回 null（退回无 pty 的旧模式）。 */
+        private fun deployPtyHost(context: Context, workspace: File): String? {
+            return try {
+                val src = File(context.applicationInfo.nativeLibraryDir, "libptyhost.so")
+                if (!src.isFile) return null
+                val target = File(workspace, ".bin/ptyhost")
+                target.parentFile?.mkdirs()
+                if (!target.isFile || target.length() != src.length()) {
+                    src.copyTo(target, overwrite = true)
+                }
+                target.setExecutable(true, false)
+                "/root/workspace/.bin/ptyhost"
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 }

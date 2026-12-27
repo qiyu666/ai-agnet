@@ -200,7 +200,7 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "λ",
+                text = "#",
                 color = fg,
                 fontSize = 14.sp,
                 fontFamily = FontFamily.Monospace,
