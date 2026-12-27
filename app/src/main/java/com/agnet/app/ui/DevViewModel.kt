@@ -378,7 +378,7 @@ class DevViewModel(private val app: App) : ViewModel() {
             return null
         }
         tabSessions[id] = created
-        appendTabTerm(id, "[持久 shell @ ${tab.root} · cwd /root/workspace]\n")
+        // 不打印启动横幅：终端直接以 shell 的 `# ` 提示符开场（Termux 式）
         if (id == activeTab) {
             _ui.update {
                 it.copy(
