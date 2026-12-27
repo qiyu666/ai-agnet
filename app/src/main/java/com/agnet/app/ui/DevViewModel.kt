@@ -23,6 +23,13 @@ data class RootfsUi(
     val active: Boolean
 )
 
+/** 终端标签页（每个标签 = 一个独立 shell 窗口；同一 rootfs 可开多个）。 */
+data class TermTabUi(
+    val id: String,
+    val title: String,
+    val active: Boolean
+)
+
 data class DevUiState(
     val roots: List<RootfsUi> = emptyList(),
     val activeRoot: String = "",
@@ -35,20 +42,25 @@ data class DevUiState(
     val status: String = "",
     val command: String = "",
     val running: Boolean = false,
-    /** 终端流式输出（PTY shell 与一次性命令共用，保留最近 [MAX_TERM] 字）。 */
+    /** 当前标签的终端流式输出（保留最近 [MAX_TERM] 字）。 */
     val termText: String = "",
-    /** 是否有存活的 PTY shell。 */
+    /** 当前标签是否有存活的 shell。 */
     val termAlive: Boolean = false,
-    /** 当前 PTY shell 所在的 rootfs 名。 */
-    val termShell: String = ""
+    /** 打开的标签页列表。 */
+    val termTabs: List<TermTabUi> = emptyList()
 )
 
 class DevViewModel(private val app: App) : ViewModel() {
     private val _ui = MutableStateFlow(DevUiState())
     val ui: StateFlow<DevUiState> = _ui.asStateFlow()
     private var installJob: Job? = null
-    private var session: ShellSession? = null
-    private var sessionRoot: String = ""
+
+    // ---------------- 多标签终端：每个标签一个独立 shell 窗口，并存互不影响 ----------------
+    private data class TermTab(val id: String, val root: String, var title: String)
+    private val tabs = mutableListOf<TermTab>()
+    private var activeTab = ""
+    private val tabSessions = mutableMapOf<String, ShellSession>()
+    private val tabBufs = mutableMapOf<String, String>()
 
     init {
         _ui.update { it.copy(prootAvailable = Shell.prootBinary(app) != null) }
@@ -61,8 +73,8 @@ class DevViewModel(private val app: App) : ViewModel() {
     }
 
     override fun onCleared() {
-        session?.destroy()
-        session = null
+        tabSessions.values.forEach { it.destroy() }
+        tabSessions.clear()
         super.onCleared()
     }
 
@@ -145,13 +157,7 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     fun setActive(name: String) {
         app.settings.update { it.copy(activeRoot = name) }
-        killSession()
-        _ui.update {
-            it.copy(
-                activeRoot = name,
-                termText = trimTerm(it.termText + "\n（已切换到 $name；下次发送命令自动开新 shell）\n")
-            )
-        }
+        // 只改默认 rootfs；已开的各标签会话互不影响
         refresh()
     }
 
@@ -160,9 +166,10 @@ class DevViewModel(private val app: App) : ViewModel() {
             val ok = withContext(Dispatchers.IO) { app.rootfs.delete(name) }
             if (app.settings.settings.value.activeRoot == name) {
                 app.settings.update { it.copy(activeRoot = "") }
-                killSession()
-                _ui.update { it.copy(termText = trimTerm(it.termText + "\n（rootfs 已删除，终端已停止）\n")) }
             }
+            // 关掉所有基于该 rootfs 的标签页
+            val toClose = tabs.filter { it.root == name }.map { it.id }
+            toClose.forEach { closeTermTab(it) }
             _ui.update { it.copy(status = if (ok) "已删除 $name" else "删除失败：$name") }
             refresh()
         }
@@ -170,30 +177,94 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     fun setCommand(v: String) = _ui.update { it.copy(command = v) }
 
-    /** 清屏（shell 继续运行）。 */
-    fun clearOutput() = _ui.update { it.copy(termText = "") }
+    // ------------------------------------------------------------ 多标签终端
 
-    // ------------------------------------------------------------ 持久 shell 终端
+    private fun currentTab(): TermTab? = tabs.firstOrNull { it.id == activeTab }
 
-    /** 把输入框里的一行发给持久 shell（Enter / 发送键）。 */
+    private fun syncUi() {
+        val buf = activeTab.let { tabBufs[it] ?: "" }
+        _ui.update {
+            it.copy(
+                termText = trimTerm(buf),
+                termAlive = tabSessions[activeTab]?.isAlive == true,
+                termTabs = tabs.map { t ->
+                    TermTabUi(t.id, t.title, t.id == activeTab)
+                }
+            )
+        }
+    }
+
+    /** 开一个新标签窗口（rootfs 用 [root]；同一 rootfs 可开多个）。 */
+    fun newTermTab(root: String? = null) {
+        val r = root?.takeIf { it.isNotBlank() } ?: app.settings.settings.value.activeRoot
+        if (r.isBlank() || app.rootfs.rootDir(r) == null || !app.rootfs.rootDir(r).isDirectory) return
+        val tab = TermTab(java.util.UUID.randomUUID().toString().take(8), r, r)
+        tabs.add(tab)
+        activeTab = tab.id
+        syncUi()
+    }
+
+    /** 切换标签（会话懒启动：首次切到/首次发命令时开 shell）。 */
+    fun switchTermTab(id: String) {
+        if (id == activeTab || tabs.none { it.id == id }) return
+        activeTab = id
+        syncUi()
+        ensureTabSession(id)
+    }
+
+    /** 关闭标签：终止其 shell，切到相邻标签；全关了就没标签。 */
+    fun closeTermTab(id: String) {
+        val idx = tabs.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        tabSessions.remove(id)?.destroy()
+        tabBufs.remove(id)
+        tabs.removeAt(idx)
+        if (activeTab == id) {
+            activeTab = tabs.getOrNull((idx - 1).coerceAtLeast(0))?.id
+                ?: (tabs.lastOrNull()?.id ?: "")
+        }
+        syncUi()
+    }
+
+    /** 进入终端页：一个标签都没有时按默认 rootfs 开一个。 */
+    fun ensureTermTab() {
+        if (tabs.isNotEmpty()) {
+            if (activeTab.isBlank() && tabs.isNotEmpty()) {
+                activeTab = tabs.first().id
+                syncUi()
+            }
+            return
+        }
+        newTermTab()
+    }
+
+    /** 清当前标签的输出缓冲（shell 继续运行）。 */
+    fun clearOutput() {
+        tabBufs[activeTab] = ""
+        _ui.update { it.copy(termText = "") }
+    }
+
+    /** 把输入框里的一行发给当前标签的 shell（Enter / 发送键）。 */
     fun sendTermLine() {
         val line = _ui.value.command
-        if (line.isEmpty()) return
+        if (line.isEmpty() || activeTab.isBlank()) return
         _ui.update { it.copy(command = "") }
-        val s = ensureSession() ?: return
-        s.send(line)
+        ensureTabSession(activeTab)?.send(line)
     }
 
-    /** 重启 shell：终止旧会话、清屏，再开一个新的。 */
+    /** 重启当前标签的 shell：终止该会话、清输出，再开一个新的。 */
     fun termRestart() {
-        killSession()
+        if (activeTab.isBlank()) return
+        tabSessions.remove(activeTab)?.destroy()
+        tabBufs[activeTab] = ""
         _ui.update { it.copy(termText = "") }
-        ensureSession()
+        ensureTabSession(activeTab)
     }
 
-    /** 发原始控制序列给会话（全屏终端键位：ESC / ⌃C / 方向键等）；没有会话就先起一个。 */
+    /** 发原始控制序列给当前标签的会话（全屏终端键位：ESC / ⌃C / 方向键等）。 */
     fun sendRaw(seq: String) {
-        ensureSession()?.send(seq)
+        if (activeTab.isBlank()) return
+        ensureTabSession(activeTab)?.send(seq)
     }
 
     /** 键位里的普通字符（/、—）：追加到输入框。 */
@@ -204,69 +275,75 @@ class DevViewModel(private val app: App) : ViewModel() {
         if (_ui.value.command.isNotEmpty()) sendTermLine() else sendRaw("\n")
     }
 
-    private fun killSession() {
-        session?.destroy()
-        session = null
-        sessionRoot = ""
-        _ui.update { it.copy(termAlive = false, termShell = "") }
-    }
-
-    /** 需要时用当前默认 rootfs 起一个新的持久 shell；起不来就提示并返回 null。 */
-    private fun ensureSession(): ShellSession? {
-        val active = app.settings.settings.value.activeRoot
-        val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
+    /** 给 [id] 标签起持久 shell（每个标签一个，互不影响）；起不来就提示并返回 null。 */
+    private fun ensureTabSession(id: String): ShellSession? {
+        val tab = tabs.firstOrNull { it.id == id } ?: return null
+        val rootfs = app.rootfs.rootDir(tab.root)
         if (rootfs == null || !rootfs.isDirectory) {
-            appendTerm("\n还没有可用的 rootfs，请先在上方下载并安装一个。\n")
+            appendTabTerm(id, "（rootfs ${tab.root} 不存在，无法开终端）\n")
             return null
         }
-        if (session?.isAlive != true || sessionRoot != active) killSession()
-        if (session == null) {
-            val created = ShellSession.start(
-                app,
-                rootfs,
-                app.workDir(),
-                onChunk = ::onSessionChunk,
-                onExit = ::onSessionExit
-            )
-            if (created == null) {
-                appendTerm("\n（终端启动失败：内置 proot 不可用；仅 arm64 设备支持）\n")
-                return null
-            }
-            session = created
-            sessionRoot = active
+        val existing = tabSessions[id]
+        if (existing != null) {
+            if (existing.isAlive) return existing
+            existing.destroy()
+            tabSessions.remove(id)
+        }
+        val created = ShellSession.start(
+            app,
+            rootfs,
+            app.workDir(),
+            onChunk = { s -> onTabChunk(id, s) },
+            onExit = { onTabExit(id) }
+        )
+        if (created == null) {
+            appendTabTerm(id, "（${tab.root} 终端启动失败：内置 proot 不可用；仅 arm64 设备支持）\n")
+            return null
+        }
+        tabSessions[id] = created
+        appendTabTerm(id, "[持久 shell · /bin/sh @ ${tab.root} · cwd /root/workspace]\n")
+        if (id == activeTab) {
             _ui.update {
                 it.copy(
                     termAlive = true,
-                    termShell = active,
-                    termText = trimTerm(it.termText + "\n[持久 shell · /bin/sh @ $active · cwd /root/workspace]\n")
+                    termText = trimTerm(tabBufs[id].orEmpty())
                 )
             }
         }
-        return session
+        return created
     }
 
-    private fun onSessionChunk(s: String) {
+    private fun onTabChunk(id: String, s: String) {
         viewModelScope.launch {
-            _ui.update { it.copy(termText = trimTerm(it.termText + s)) }
-        }
-    }
-
-    private fun onSessionExit() {
-        viewModelScope.launch {
-            session = null
-            sessionRoot = ""
-            _ui.update {
-                it.copy(
-                    termAlive = false,
-                    termShell = "",
-                    termText = trimTerm(it.termText + "\n（shell 已退出；再发送命令会自动开新的）\n")
-                )
+            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + s)
+            if (id == activeTab) {
+                _ui.update { it.copy(termText = trimTerm(tabBufs[id].orEmpty())) }
             }
         }
     }
 
-    private fun appendTerm(s: String) {
-        viewModelScope.launch { _ui.update { it.copy(termText = trimTerm(it.termText + s)) } }
+    private fun onTabExit(id: String) {
+        viewModelScope.launch {
+            tabSessions.remove(id)
+            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + "\n（shell 已退出；再发送命令会自动开新的）\n")
+            if (id == activeTab) {
+                _ui.update {
+                    it.copy(
+                        termAlive = false,
+                        termText = trimTerm(tabBufs[id].orEmpty())
+                    )
+                }
+            }
+        }
+    }
+
+    private fun appendTabTerm(id: String, s: String) {
+        viewModelScope.launch {
+            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + s)
+            if (id == activeTab) {
+                _ui.update { it.copy(termText = trimTerm(tabBufs[id].orEmpty())) }
+            }
+        }
     }
 
     private fun trimTerm(s: String) = if (s.length <= MAX_TERM) s else s.substring(s.length - MAX_TERM)
@@ -279,8 +356,11 @@ class DevViewModel(private val app: App) : ViewModel() {
     }
 
     private fun execute(cmd: String) {
-        _ui.update {
-            it.copy(running = true, termText = trimTerm(it.termText + "λ $cmd\n"))
+        val id = activeTab
+        val bufKey = if (id.isNotBlank()) id else app.settings.settings.value.activeRoot
+        viewModelScope.launch {
+            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + "λ $cmd\n")
+            _ui.update { it.copy(running = true, termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(tabBufs[bufKey].orEmpty()) else it.termText) }
         }
         viewModelScope.launch {
             val active = app.settings.settings.value.activeRoot
@@ -296,10 +376,11 @@ class DevViewModel(private val app: App) : ViewModel() {
                     res.render(30000) to (res.exitCode != 0 || res.timedOut)
                 }
             }
-            _ui.update { state ->
-                state.copy(
+            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + text + if (failed) "\n[未成功]\n" else "")
+            _ui.update {
+                it.copy(
                     running = false,
-                    termText = trimTerm(state.termText + text + if (failed) "\n[未成功]\n" else "")
+                    termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(tabBufs[bufKey].orEmpty()) else it.termText
                 )
             }
         }

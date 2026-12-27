@@ -18,8 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -64,7 +63,7 @@ import com.agnet.app.ui.theme.TerminalThemes
  * 点屏幕任意空白处弹出软键盘，输入写入隐藏焦点框；⏎ / 键盘发送即提交该行。
  * 与「工作区」页共享同一个持久 shell 会话（DevViewModel key = "dev"）。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TermScreen(app: App, onBack: () -> Unit) {
     val vm: DevViewModel = viewModel(
@@ -95,7 +94,10 @@ fun TermScreen(app: App, onBack: () -> Unit) {
         scroll.scrollTo(scroll.maxValue)
     }
 
-    LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(Unit) {
+        vm.refresh()
+        vm.ensureTermTab()
+    }
 
     Column(
         Modifier
@@ -127,8 +129,11 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text("终端", color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                val curTab = ui.termTabs.firstOrNull { it.active }
                 Text(
-                    if (ui.termAlive) "● ${ui.termShell}" else "未启动（发命令自动开 shell）",
+                    if (curTab != null && ui.termAlive) "● ${curTab.title}"
+                    else if (curTab != null) "○ ${curTab.title}（未启动）"
+                    else "无标签（点下方 ＋ 新开一个）",
                     color = if (ui.termAlive) fg.copy(alpha = 0.8f) else fg.copy(alpha = 0.45f),
                     fontSize = 10.sp
                 )
@@ -149,59 +154,40 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             }
         }
 
-        // rootfs 切换行
-        if (ui.roots.isNotEmpty()) {
-            FlowRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        // 标签页（每个标签 = 一个独立 shell 窗口；同一 rootfs 可开多个）
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ui.termTabs.forEach { t ->
+                TabChip(
+                    title = t.title,
+                    selected = t.active,
+                    onSelect = { vm.switchTermTab(t.id) },
+                    onClose = { vm.closeTermTab(t.id) },
+                    fg = fg
+                )
+            }
+            // ＋ 新标签（开在当前默认 rootfs 上）
+            Surface(
+                onClick = { vm.newTermTab() },
+                shape = RoundedCornerShape(10.dp),
+                color = fg.copy(alpha = 0.05f)
             ) {
-                ui.roots.forEach { r ->
-                    val selected = r.active
-                    Surface(
-                        onClick = { if (!selected) vm.setActive(r.name) },
-                        enabled = !selected,
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) fg.copy(alpha = 0.16f) else fg.copy(alpha = 0.05f)
-                    ) {
-                        Text(
-                            text = if (selected) "● ${r.name}" else r.name,
-                            color = if (selected) fg else fg.copy(alpha = 0.65f),
-                            fontSize = 10.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
+                Text(
+                    "＋",
+                    color = fg.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
             }
         }
 
-        // 输出区：点空白弹键盘
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scroll)
-                .clickable(
-                    indication = null,
-                    interactionSource = outputInteraction,
-                    onClick = { showKeyboard() }
-                )
-                .padding(horizontal = 12.dp)
-        ) {
-            Text(
-                text = ui.termText.ifBlank { "（持久 shell · 点屏幕任意处弹出键盘输入命令，⏎ 发送；没有 rootfs 时先在「工作区」页下载安装）" },
-                color = if (ui.termText.isBlank()) fg.copy(alpha = 0.45f) else fg,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-
-        // 输入预览行（可见无边框，终端色；点它同样弹键盘）
+        // 提示符行：紧跟标签页下方（输入即打在这一行，⏎ 发送）
         Row(
             Modifier
                 .fillMaxWidth()
@@ -245,6 +231,28 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             )
         }
 
+        // 输出区：点空白弹键盘
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(scroll)
+                .clickable(
+                    indication = null,
+                    interactionSource = outputInteraction,
+                    onClick = { showKeyboard() }
+                )
+                .padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = ui.termText.ifBlank { "（持久 shell · 点屏幕任意处弹出键盘输入命令，⏎ 发送；没有 rootfs 时先在「工作区」页下载安装）" },
+                color = if (ui.termText.isBlank()) fg.copy(alpha = 0.45f) else fg,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
         // 额外键位（Termux extra-keys 风格）
         val keyBg = fg.copy(alpha = 0.08f)
         val keyFg = fg.copy(alpha = 0.85f)
@@ -265,6 +273,44 @@ fun TermScreen(app: App, onBack: () -> Unit) {
             TermKey("↓", keyBg, keyFg, Modifier.weight(1f)) { vm.sendRaw("\u001B[B") }
             TermKey("→", keyBg, keyFg, Modifier.weight(1f)) { vm.sendRaw("\u001B[C") }
             TermKey("PGDN", keyBg, keyFg, Modifier.weight(1f)) { vm.sendRaw("\u001B[6~") }
+        }
+    }
+}
+
+@Composable
+private fun TabChip(
+    title: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onClose: () -> Unit,
+    fg: Color
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) fg.copy(alpha = 0.18f) else fg.copy(alpha = 0.05f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect() }
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = if (selected) fg else fg.copy(alpha = 0.6f),
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontFamily = FontFamily.Monospace
+        )
+        if (!title.isBlank()) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .size(16.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("×", color = fg.copy(alpha = if (selected) 0.9f else 0.5f), fontSize = 10.sp)
+            }
         }
     }
 }

@@ -344,7 +344,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel, onOpenTerm: () -> Unit
                     color = p.accent.copy(alpha = 0.25f)
                 ) {
                     Text(
-                        "● ${ui.termShell}",
+                        "● ${ui.termTabs.firstOrNull { it.active }?.title ?: ""}",
                         color = p.accent,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -522,7 +522,7 @@ private fun TermOutput(ui: DevUiState, term: TerminalTheme) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (ui.termAlive) "终端输出 · ${ui.termShell}" else "终端输出",
+                text = if (ui.termAlive) "终端输出 · ${ui.termTabs.firstOrNull { it.active }?.title ?: ""}" else "终端输出",
                 color = term.foreground.copy(alpha = 0.55f),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
