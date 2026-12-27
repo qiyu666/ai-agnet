@@ -204,7 +204,7 @@ fun TermScreen(app: App, onBack: () -> Unit) {
                 ),
                 cursorBrush = SolidColor(fg),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onDone = { vm.termEnter() })
+                keyboardActions = KeyboardActions(onSend = { vm.termEnter() })
             )
         }
 

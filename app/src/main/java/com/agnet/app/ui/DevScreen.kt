@@ -366,7 +366,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel, onOpenTerm: () -> Unit
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onDone = { vm.sendTermLine() }),
+                keyboardActions = KeyboardActions(onSend = { vm.sendTermLine() }),
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("输入命令，回车发送", color = p.sub, fontSize = 13.sp) },
                 singleLine = true,
