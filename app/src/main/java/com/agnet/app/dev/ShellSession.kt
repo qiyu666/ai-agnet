@@ -121,14 +121,19 @@ class ShellSession internal constructor(
         errTail.setLength(0)
         errTail.append(text.substring(lastNl + 1))
         val kept = StringBuilder()
+        var markerFound = false
         for (line in complete.split('\n')) {
             val t = line.trim()
             when (t) {
                 "PTY1" -> {
                     ptyMode = true
                     ptyConfirmed = true
+                    markerFound = true
                 }
-                "PTY0" -> ptyConfirmed = true
+                "PTY0" -> {
+                    ptyConfirmed = true
+                    markerFound = true
+                }
                 else -> {
                     if (line.isNotEmpty()) {
                         if (kept.isNotEmpty()) kept.append('\n')
@@ -137,7 +142,10 @@ class ShellSession internal constructor(
                 }
             }
         }
-        if (kept.isNotEmpty()) onErr(kept.toString() + "\n")
+        when {
+            kept.isNotEmpty() -> onErr(kept.toString() + "\n")
+            markerFound -> onErr("") // 仅模式标记到达（无可见 stderr）：也要通知 VM 翻转 pty 模式
+        }
     }
 
     /**
