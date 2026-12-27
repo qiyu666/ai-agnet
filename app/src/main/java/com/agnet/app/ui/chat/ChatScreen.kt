@@ -733,7 +733,7 @@ private fun ToolCallsPanel(calls: List<TcJson>, all: List<MessageEntity>) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        call.args,
+                        toolArgsSummary(call),
                         color = p.sub,
                         fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace,
@@ -1080,6 +1080,27 @@ private fun toolDisplayName(name: String): String = when (name) {
     "list_memories" -> "查看记忆"
     "delete_memory" -> "删除记忆"
     else -> name
+}
+
+/** 工具卡头的人类可读参数摘要，避免直接吐原始 JSON。取该工具的主参数字段，
+ *  move_file 追加目标。解析失败/无参数时返回空（卡头只显示工具名）。 */
+private fun toolArgsSummary(call: TcJson): String {
+    val o = runCatching { org.json.JSONObject(call.args) }.getOrNull() ?: return ""
+    val key = when (call.name) {
+        "execute_shell" -> "command"
+        "search_files" -> "query"
+        "web_search" -> "query"
+        "read_url" -> "url"
+        "move_file" -> "from"
+        else -> "path"
+    }
+    val main = o.optString(key, "").trim()
+    if (main.isEmpty()) return ""
+    if (call.name == "move_file") {
+        val to = o.optString("to", "").trim()
+        if (to.isNotEmpty()) return "$main → $to"
+    }
+    return main
 }
 
 private fun timeLabel(ts: Long): String {
