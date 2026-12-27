@@ -2,7 +2,8 @@ package com.agnet.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalSoftwareKeyboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,14 +72,14 @@ fun TermScreen(app: App, onBack: () -> Unit) {
     var autoFollow by remember { mutableStateOf(true) }
 
     // 隐藏焦点框：持有输入文本；点屏幕任意处把焦点拉到这里并弹出软键盘。
-    val focusRequester = remember { androidx.compose.foundation.FocusRequester() }
-    val keyboardManager = LocalSoftwareKeyboardManager.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val topBarInteraction = remember { MutableInteractionSource() }
     val outputInteraction = remember { MutableInteractionSource() }
 
     fun showKeyboard() {
         focusRequester.requestFocus()
-        keyboardManager?.show()
+        keyboardController?.show()
     }
 
     LaunchedEffect(ui.termText) {
