@@ -15,6 +15,8 @@
 #include <pty.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 
 #define BUFSZ 8192
@@ -68,10 +70,31 @@ int main(int argc, char **argv) {
     }
     fputs("PTY1\n", stderr);
     fflush(stderr);
+    /* 输入闸门: 壳的第一个输出(提示符)出现前扣住 stdin, 保证字节序
+     * 提示符→回显→输出; 否则抢跑的输入会先被内核回显、提示符后到, 顺序错乱。 */
+    int gatefd[2] = {-1, -1};
+    if (pipe(gatefd) != 0) {
+        gatefd[0] = gatefd[1] = -1;
+    }
     pid_t pump = fork();
     if (pump == 0) {
-        /* 输入中继: app 管道 stdin → pty master */
+        /* 输入中继: app 管道 stdin → pty master（先过闸门） */
         close(slave);
+        if (gatefd[1] >= 0) close(gatefd[1]);
+        if (gatefd[0] >= 0) {
+            fd_set rfds;
+            struct timeval tv;
+            FD_ZERO(&rfds);
+            FD_SET(gatefd[0], &rfds);
+            tv.tv_sec = 5;
+            tv.tv_usec = 0;
+            int rc = select(gatefd[0] + 1, &rfds, NULL, NULL, &tv);
+            if (rc > 0) {
+                char g;
+                (void) read(gatefd[0], &g, 1);
+            }
+            close(gatefd[0]);
+        }
         relay_in(master);
         close(master);
         _exit(0);
@@ -100,9 +123,17 @@ int main(int argc, char **argv) {
     {
         char buf[BUFSZ];
         int stop = 0;
+        int gated = (gatefd[1] >= 0);
         for (;;) {
             ssize_t n = read(master, buf, sizeof buf);
             if (n <= 0) break;
+            if (gated) {
+                /* 第一个输出(提示符)已出现 → 放行输入闸门, 保证 提示符→回显→输出 的字节序 */
+                char g = 1;
+                (void) write(gatefd[1], &g, 1);
+                close(gatefd[1]);
+                gated = 0;
+            }
             off_t off = 0;
             while (off < n) {
                 ssize_t w = write(1, buf + off, n - off);

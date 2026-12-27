@@ -41,6 +41,11 @@ class ShellSession internal constructor(
     var ptyMode = false
         private set
 
+    /** 模式标记（PTY0/PTY1）是否已到达；false 时 ptyMode 不可信（会话刚启动的窗口期）。 */
+    @Volatile
+    var ptyConfirmed = false
+        private set
+
     /** 会话是否仍可用（进程未退出且未被 destroy）。 */
     val isAlive: Boolean get() = alive.get() && process.isAlive
 
@@ -115,8 +120,11 @@ class ShellSession internal constructor(
         for (line in complete.split('\n')) {
             val t = line.trim()
             when (t) {
-                "PTY1" -> ptyMode = true
-                "PTY0" -> Unit
+                "PTY1" -> {
+                    ptyMode = true
+                    ptyConfirmed = true
+                }
+                "PTY0" -> ptyConfirmed = true
                 else -> {
                     if (line.isNotEmpty()) {
                         if (kept.isNotEmpty()) kept.append('\n')

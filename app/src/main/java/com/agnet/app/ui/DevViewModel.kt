@@ -8,6 +8,8 @@ import com.agnet.app.dev.Shell
 import com.agnet.app.dev.ShellSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 data class RootfsUi(
     val name: String,
@@ -252,14 +255,31 @@ class DevViewModel(private val app: App) : ViewModel() {
         _ui.update { it.copy(termText = "") }
     }
 
-    /** 把输入框里的一行发给当前标签的 shell（Enter / 发送键）；管道回退模式下手动回显 `# 命令`。 */
+    /**
+     * 把输入框里的一行发给当前标签的 shell（Enter / 发送键）。
+     * 真 pty 模式下 tty 自己回显，不再手动补 `# 命令`；管道回退模式才手动回显。
+     * 模式标记未到达（会话刚启动的窗口期）就等标记再决定，避免重复/错漏回显。
+     */
     fun sendTermLine() {
         val line = _ui.value.command
         if (line.isEmpty() || activeTab.isBlank()) return
         _ui.update { it.copy(command = "") }
         val s = ensureTabSession(activeTab) ?: return
-        if (!s.ptyMode) appendTabTerm(activeTab, "# $line\n")
+        val id = activeTab
         s.send(line)
+        if (s.ptyConfirmed) {
+            if (!s.ptyMode) appendTabTerm(id, "# $line\n")
+        } else {
+            viewModelScope.launch {
+                try {
+                    withTimeout(400) {
+                        while (!s.ptyConfirmed) delay(20)
+                    }
+                } catch (_: TimeoutCancellationException) {
+                }
+                if (!s.ptyMode) appendTabTerm(id, "# $line\n")
+            }
+        }
     }
 
     /** 重启当前标签的 shell：终止该会话、清输出，再开一个新的。 */
