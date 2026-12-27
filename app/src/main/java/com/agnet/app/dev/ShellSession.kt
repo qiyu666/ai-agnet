@@ -162,9 +162,6 @@ class ShellSession internal constructor(
         private var pendingCr = false
         /** 转义状态机：0=无 1=刚见 ESC 2=CSI 3=OSC 4=charset 指定（再吃 1 字符）。 */
         private var esc = 0
-        /** 退格状态：上一字符是 BS / 擦除回显的空格（BS SP BS 序列）。 */
-        private var bsSeen = false
-        private var overwrite = false
 
         /** 喂入一段原始字节，返回 (已提交行文本, 悬挂行)。 */
         fun feed(buf: ByteArray, n: Int): Pair<String, String> {
@@ -219,38 +216,29 @@ class ShellSession internal constructor(
                         when {
                             b == 0x1B -> esc = 1
                             b == 0x08 -> {
-                                // 退格：行规程擦除回显(BS SP BS)或裸 BS
-                                if (overwrite) {
-                                    overwrite = false // BS SP BS 收尾：保留擦除空格，不删
-                                } else {
-                                    if (cur.isNotEmpty()) cur.deleteAt(cur.length - 1)
-                                    bsSeen = true
-                                }
+                                // 退格：光标左移一列（模型删掉最后一列）。
+                                // 擦除回显是 BS SP BS 三连：第一个 BS 移回被擦字符（删该字符）、
+                                // SP 写空格（append 空格、光标右移）、尾 BS 再移回该空格（删该空格）——
+                                // 净效果 = 擦掉一个字符。每个 BS 都必须执行左移，
+                                // 否则第一次擦除后模型尾部残留空格，后续退格全部"删空格→补空格"，显示冻结。
+                                // 行内覆盖待命（pendingCr）时光标在行首，BS 物理上不动，跳过。
+                                if (!pendingCr && cur.isNotEmpty()) cur.deleteAt(cur.length - 1)
                             }
                             b == 0x0D -> {
                                 pendingCr = true // 行内覆盖待命
-                                bsSeen = false
-                                overwrite = false
                             }
                             b == 0x0A -> {
                                 commit(out)
                                 pendingCr = false
-                                bsSeen = false
-                                overwrite = false
                             }
                             b == 0x20 -> {
-                                // 紧跟 BS 的空格 = 擦除回显覆盖位
                                 if (pendingCr) {
                                     cur.setLength(0)
                                     pendingCr = false
                                 }
                                 cur.append(' ')
-                                overwrite = bsSeen
-                                bsSeen = false
                             }
                             b in 1..7 || b in 14..31 -> {
-                                bsSeen = false
-                                overwrite = false
                             } // 丢控制字符（保留 \t）
                             else -> {
                                 if (pendingCr) {
@@ -258,7 +246,6 @@ class ShellSession internal constructor(
                                     pendingCr = false
                                 }
                                 cur.append(decoded[i])
-                                bsSeen = false
                             }
                         }
                         i++
