@@ -170,10 +170,8 @@ fun TermScreen(app: App, onBack: () -> Unit) {
                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                         focusedTextColor = fg,
                         unfocusedTextColor = fg.copy(alpha = 0.85f),
-                        focusedIndicatorColor = fg,
-                        unfocusedIndicatorColor = fg.copy(alpha = 0.3f),
-                        focusedPlaceholderColor = fg.copy(alpha = 0.4f),
-                        unfocusedPlaceholderColor = fg.copy(alpha = 0.4f),
+                        focusedBorderColor = fg,
+                        unfocusedBorderColor = fg.copy(alpha = 0.3f),
                         focusedContainerColor = fg.copy(alpha = 0.06f),
                         unfocusedContainerColor = fg.copy(alpha = 0.04f),
                         cursorColor = fg
