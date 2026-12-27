@@ -186,6 +186,19 @@ class DevViewModel(private val app: App) : ViewModel() {
         ensureSession()
     }
 
+    /** 发原始控制序列给会话（全屏终端键位：ESC / ⌃C / 方向键等）；没有会话就先起一个。 */
+    fun sendRaw(seq: String) {
+        ensureSession()?.send(seq)
+    }
+
+    /** 键位里的普通字符（/、—）：追加到输入框。 */
+    fun appendInput(v: String) = _ui.update { it.copy(command = it.command + v) }
+
+    /** ⏎ 键：输入框有内容就发送该行，否则发裸换行。 */
+    fun termEnter() {
+        if (_ui.value.command.isNotEmpty()) sendTermLine() else sendRaw("\n")
+    }
+
     private fun killSession() {
         session?.destroy()
         session = null

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
@@ -46,6 +47,7 @@ fun AppDrawerContent(
     onOpenChat: (String) -> Unit,
     onOpenFiles: () -> Unit,
     onOpenDev: () -> Unit,
+    onOpenTerm: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -64,7 +66,8 @@ fun AppDrawerContent(
             )
             Spacer(Modifier.height(4.dp))
             DrawerItem(Icons.Rounded.FolderOpen, "文件管理", onOpenFiles)
-            DrawerItem(Icons.Rounded.Terminal, "终端 / Linux 环境", onOpenDev)
+            DrawerItem(Icons.Rounded.Terminal, "终端", onOpenTerm)
+            DrawerItem(Icons.Rounded.Memory, "工作区 / Linux 环境", onOpenDev)
             DrawerItem(Icons.Rounded.Psychology, "长期记忆", onOpenMemory)
             DrawerItem(Icons.Rounded.Settings, "设置", onOpenSettings)
             Spacer(Modifier.height(8.dp))

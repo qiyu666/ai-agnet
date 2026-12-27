@@ -72,6 +72,7 @@ fun HomeScreen(
     onOpenChat: (String) -> Unit,
     onSettings: () -> Unit,
     onOpenDev: () -> Unit,
+    onOpenTerm: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenDrawer: () -> Unit
@@ -163,6 +164,10 @@ fun HomeScreen(
                                 onClick = { menuOpen = false; onOpenDev() }
                             )
                             DropdownMenuItem(
+                                text = { Text("全屏终端") },
+                                onClick = { menuOpen = false; onOpenTerm() }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("文件管理") },
                                 onClick = { menuOpen = false; onOpenFiles() }
                             )
@@ -239,7 +244,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     QuickAction(Icons.Rounded.FolderOpen, "文件", Modifier.weight(1f), onOpenFiles)
-                    QuickAction(Icons.Rounded.Terminal, "终端", Modifier.weight(1f), onOpenDev)
+                    QuickAction(Icons.Rounded.Terminal, "终端", Modifier.weight(1f), onOpenTerm)
                     QuickAction(Icons.Rounded.Psychology, "记忆", Modifier.weight(1f), onOpenMemory)
                     QuickAction(Icons.Rounded.Settings, "设置", Modifier.weight(1f), onSettings)
                 }

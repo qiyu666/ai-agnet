@@ -74,7 +74,7 @@ import com.agnet.app.ui.theme.TerminalThemes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevScreen(app: App, onBack: () -> Unit) {
+fun DevScreen(app: App, onBack: () -> Unit, onOpenTerm: () -> Unit = {}) {
     val vm: DevViewModel = viewModel(
         key = "dev",
         factory = viewModelFactory { initializer { DevViewModel(app) } }
@@ -121,7 +121,7 @@ fun DevScreen(app: App, onBack: () -> Unit) {
         ) {
             item { RootfsCard(ui, vm) }
             item { InstallCard(ui, vm) }
-            item { CommandCard(ui, vm) }
+            item { CommandCard(ui, vm, onOpenTerm) }
             item { GitCard(ui, vm) }
             if (ui.termText.isNotEmpty() || ui.running) {
                 item { TermOutput(ui, term) }
@@ -332,7 +332,7 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
+private fun CommandCard(ui: DevUiState, vm: DevViewModel, onOpenTerm: () -> Unit) {
     val p = LocalPalette.current
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -399,6 +399,7 @@ private fun CommandCard(ui: DevUiState, vm: DevViewModel) {
         ) {
             TermBtn("重启 shell") { vm.termRestart() }
             TermBtn("清屏") { vm.clearOutput() }
+            TermBtn("全屏终端") { onOpenTerm() }
         }
         Spacer(Modifier.height(6.dp))
         Hint(

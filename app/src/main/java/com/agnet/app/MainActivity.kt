@@ -21,6 +21,7 @@ import com.agnet.app.ui.HomeScreen
 import com.agnet.app.ui.MemoryScreen
 import com.agnet.app.ui.SettingsScreen
 import com.agnet.app.ui.WelcomeScreen
+import com.agnet.app.ui.TermScreen
 import com.agnet.app.ui.chat.ChatScreen
 import com.agnet.app.ui.files.FilesScreen
 import com.agnet.app.ui.theme.AgenticTheme
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val SUB_SCREENS = setOf("chat", "settings", "dev", "files", "memory")
+private val SUB_SCREENS = setOf("chat", "settings", "dev", "term", "files", "memory")
 
 @Composable
 private fun AppRoot(app: App) {
@@ -96,6 +97,10 @@ private fun AppRoot(app: App) {
                     screen = "dev"
                     scope.launch { drawerState.close() }
                 },
+                onOpenTerm = {
+                    screen = "term"
+                    scope.launch { drawerState.close() }
+                },
                 onOpenMemory = {
                     screen = "memory"
                     scope.launch { drawerState.close() }
@@ -116,7 +121,12 @@ private fun AppRoot(app: App) {
                 onOpenSettings = { screen = "settings" }
             )
             "settings" -> SettingsScreen(app, onBack = { screen = "home" })
-            "dev" -> DevScreen(app, onBack = { screen = "home" })
+            "dev" -> DevScreen(
+                app,
+                onBack = { screen = "home" },
+                onOpenTerm = { screen = "term" }
+            )
+            "term" -> TermScreen(app, onBack = { screen = "home" })
             "files" -> FilesScreen(app, onBack = { screen = "home" })
             "memory" -> MemoryScreen(app, onBack = { screen = "home" })
             else -> HomeScreen(
@@ -124,6 +134,7 @@ private fun AppRoot(app: App) {
                 onOpenChat = { openChat(it) },
                 onSettings = { screen = "settings" },
                 onOpenDev = { screen = "dev" },
+                onOpenTerm = { screen = "term" },
                 onOpenFiles = { screen = "files" },
                 onOpenMemory = { screen = "memory" },
                 onOpenDrawer = { scope.launch { drawerState.open() } }
