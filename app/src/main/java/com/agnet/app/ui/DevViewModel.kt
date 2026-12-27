@@ -60,7 +60,13 @@ class DevViewModel(private val app: App) : ViewModel() {
     private val tabs = mutableListOf<TermTab>()
     private var activeTab = ""
     private val tabSessions = mutableMapOf<String, ShellSession>()
-    private val tabBufs = mutableMapOf<String, String>()
+    /** 每个标签已提交的终端行（`\n` 结尾的完整行）。 */
+    private val tabBase = mutableMapOf<String, String>()
+    /** 每个标签当前未终结的悬挂行（通常是等待输入中的 `# ` 提示符），即时显示。 */
+    private val tabPending = mutableMapOf<String, String>()
+
+    /** 标签 [id] 的终端显示 = 已提交行 + 悬挂行。 */
+    private fun termView(id: String): String = (tabBase[id] ?: "") + (tabPending[id] ?: "")
 
     init {
         _ui.update { it.copy(prootAvailable = Shell.prootBinary(app) != null) }
@@ -182,7 +188,7 @@ class DevViewModel(private val app: App) : ViewModel() {
     private fun currentTab(): TermTab? = tabs.firstOrNull { it.id == activeTab }
 
     private fun syncUi() {
-        val buf = activeTab.let { tabBufs[it] ?: "" }
+        val buf = termView(activeTab)
         _ui.update {
             it.copy(
                 termText = trimTerm(buf),
@@ -217,7 +223,8 @@ class DevViewModel(private val app: App) : ViewModel() {
         val idx = tabs.indexOfFirst { it.id == id }
         if (idx < 0) return
         tabSessions.remove(id)?.destroy()
-        tabBufs.remove(id)
+        tabBase.remove(id)
+        tabPending.remove(id)
         tabs.removeAt(idx)
         if (activeTab == id) {
             activeTab = tabs.getOrNull((idx - 1).coerceAtLeast(0))?.id
@@ -240,7 +247,8 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     /** 清当前标签的输出缓冲（shell 继续运行）。 */
     fun clearOutput() {
-        tabBufs[activeTab] = ""
+        tabBase[activeTab] = ""
+        tabPending[activeTab] = ""
         _ui.update { it.copy(termText = "") }
     }
 
@@ -258,7 +266,8 @@ class DevViewModel(private val app: App) : ViewModel() {
     fun termRestart() {
         if (activeTab.isBlank()) return
         tabSessions.remove(activeTab)?.destroy()
-        tabBufs[activeTab] = ""
+        tabBase[activeTab] = ""
+        tabPending[activeTab] = ""
         _ui.update { it.copy(termText = "") }
         ensureTabSession(activeTab)
     }
@@ -295,7 +304,8 @@ class DevViewModel(private val app: App) : ViewModel() {
             app,
             rootfs,
             app.workDir(),
-            onChunk = { s -> onTabChunk(id, s) },
+            onChunk = { committed, pending -> onTabChunk(id, committed, pending) },
+            onErr = { s -> onTabErr(id, s) },
             onExit = { onTabExit(id) }
         )
         if (created == null) {
@@ -303,23 +313,35 @@ class DevViewModel(private val app: App) : ViewModel() {
             return null
         }
         tabSessions[id] = created
-        appendTabTerm(id, "[持久 shell · /bin/sh @ ${tab.root} · cwd /root/workspace]\n")
+        appendTabTerm(id, "[持久 shell @ ${tab.root} · cwd /root/workspace]\n")
         if (id == activeTab) {
             _ui.update {
                 it.copy(
                     termAlive = true,
-                    termText = trimTerm(tabBufs[id].orEmpty())
+                    termText = trimTerm(termView(id))
                 )
             }
         }
         return created
     }
 
-    private fun onTabChunk(id: String, s: String) {
+    /** stdout 泵回调：(已提交行, 悬挂行)。 */
+    private fun onTabChunk(id: String, committed: String, pending: String) {
         viewModelScope.launch {
-            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + s)
+            if (committed.isNotEmpty()) tabBase[id] = trimTerm((tabBase[id] ?: "") + committed)
+            tabPending[id] = pending
             if (id == activeTab) {
-                _ui.update { it.copy(termText = trimTerm(tabBufs[id].orEmpty())) }
+                _ui.update { it.copy(termText = trimTerm(termView(id))) }
+            }
+        }
+    }
+
+    /** stderr 泵回调（完整行，PTY 标记已在会话内过滤）。 */
+    private fun onTabErr(id: String, s: String) {
+        viewModelScope.launch {
+            tabBase[id] = trimTerm((tabBase[id] ?: "") + s)
+            if (id == activeTab) {
+                _ui.update { it.copy(termText = trimTerm(termView(id))) }
             }
         }
     }
@@ -327,12 +349,13 @@ class DevViewModel(private val app: App) : ViewModel() {
     private fun onTabExit(id: String) {
         viewModelScope.launch {
             tabSessions.remove(id)
-            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + "\n（shell 已退出；再发送命令会自动开新的）\n")
+            tabBase[id] = trimTerm((tabBase[id] ?: "") + "\n（shell 已退出；再发送命令会自动开新的）\n")
+            tabPending[id] = ""
             if (id == activeTab) {
                 _ui.update {
                     it.copy(
                         termAlive = false,
-                        termText = trimTerm(tabBufs[id].orEmpty())
+                        termText = trimTerm(termView(id))
                     )
                 }
             }
@@ -341,9 +364,9 @@ class DevViewModel(private val app: App) : ViewModel() {
 
     private fun appendTabTerm(id: String, s: String) {
         viewModelScope.launch {
-            tabBufs[id] = trimTerm((tabBufs[id] ?: "") + s)
+            tabBase[id] = trimTerm((tabBase[id] ?: "") + s)
             if (id == activeTab) {
-                _ui.update { it.copy(termText = trimTerm(tabBufs[id].orEmpty())) }
+                _ui.update { it.copy(termText = trimTerm(termView(id))) }
             }
         }
     }
@@ -361,8 +384,8 @@ class DevViewModel(private val app: App) : ViewModel() {
         val id = activeTab
         val bufKey = if (id.isNotBlank()) id else app.settings.settings.value.activeRoot
         viewModelScope.launch {
-            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + "# $cmd\n")
-            _ui.update { it.copy(running = true, termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(tabBufs[bufKey].orEmpty()) else it.termText) }
+            tabBase[bufKey] = trimTerm((tabBase[bufKey] ?: "") + "# $cmd\n")
+            _ui.update { it.copy(running = true, termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(termView(bufKey)) else it.termText) }
         }
         viewModelScope.launch {
             val active = app.settings.settings.value.activeRoot
@@ -378,11 +401,11 @@ class DevViewModel(private val app: App) : ViewModel() {
                     res.render(30000) to (res.exitCode != 0 || res.timedOut)
                 }
             }
-            tabBufs[bufKey] = trimTerm((tabBufs[bufKey] ?: "") + text + if (failed) "\n[未成功]\n" else "")
+            tabBase[bufKey] = trimTerm((tabBase[bufKey] ?: "") + text + if (failed) "\n[未成功]\n" else "")
             _ui.update {
                 it.copy(
                     running = false,
-                    termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(tabBufs[bufKey].orEmpty()) else it.termText
+                    termText = if (bufKey == activeTab || activeTab.isBlank()) trimTerm(termView(bufKey)) else it.termText
                 )
             }
         }

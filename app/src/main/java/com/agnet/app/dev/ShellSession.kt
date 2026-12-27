@@ -3,6 +3,7 @@ package com.agnet.app.dev
 import android.content.Context
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,18 +20,20 @@ import kotlin.concurrent.thread
  *   tty 回显、⌃C 可打断前台命令（行规程 SIGINT）。
  * - 回退：rootfs 的 /dev/ptmx 不可用时 ptyhost 自动退回管道模式（同旧版），
  *   并通过 stderr 的 `PTY0` 标记告知（`PTY1` = 真 pty 生效）。
+ *
+ * 输出清洗用 [TtyCleaner]：完整 ANSI 状态机（CSI/OSC/charset，跨 chunk 稳健）
+ * + 终端行语义（`\r` = 行内覆盖，进度条会"收回"；`\n` = 提交行；未终结的
+ * 悬挂行——通常是等待输入中的提示符 `# `——单独报告并即时显示）。
  */
 class ShellSession internal constructor(
     private val process: Process,
-    private val onChunk: (String) -> Unit,
+    /** stdout 清洗后回调：(已提交行, 悬挂行)。 */
+    private val onChunk: (String, String) -> Unit,
+    /** stderr 清洗后的完整行。 */
+    private val onErr: (String) -> Unit,
     private val onExit: () -> Unit
 ) {
     private val alive = AtomicBoolean(true)
-    private val decoder = StandardCharsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPLACE)
-        .onUnmappableCharacter(CodingErrorAction.REPLACE)
-    @Volatile
-    private var inEsc = false
     private val errTail = StringBuilder()
 
     /** ptyhost 是否报告了真 pty（stderr `PTY1` 标记）；false = 管道回退模式。 */
@@ -41,10 +44,10 @@ class ShellSession internal constructor(
     /** 会话是否仍可用（进程未退出且未被 destroy）。 */
     val isAlive: Boolean get() = alive.get() && process.isAlive
 
-    /** 启动两条读线程流式取 stdout / stderr，并监听进程退出。需在 [start] 后调用。 */
+    /** 启动 stdout / stderr 两条读线程并监听进程退出。需在构造后调用。 */
     fun start() {
-        thread(name = "shell-stdout", isDaemon = true) { pump(process.inputStream) }
-        thread(name = "shell-stderr", isDaemon = true) { pump(process.errorStream, true) }
+        thread(name = "shell-stdout", isDaemon = true) { pumpStdout(process.inputStream) }
+        thread(name = "shell-stderr", isDaemon = true) { pumpStderr(process.errorStream) }
         thread(name = "shell-exit", isDaemon = true) {
             runCatching { process.waitFor() }
             // 只有"自然退出"才回调；destroy() 已把 alive 置 false
@@ -73,20 +76,35 @@ class ShellSession internal constructor(
         }
     }
 
-    private fun pump(stream: InputStream, stderr: Boolean = false) {
+    private fun pumpStdout(stream: InputStream) {
+        val cl = TtyCleaner()
         val buf = ByteArray(4096)
         while (true) {
             val n = runCatching { stream.read(buf) }.getOrNull() ?: break
             if (n <= 0) break
-            val s = clean(buf, n)
-            if (s.isEmpty()) continue
-            if (stderr) forwardStderr(s) else onChunk(s)
+            val (committed, pending) = cl.feed(buf, n)
+            if (committed.isNotEmpty() || pending.isNotEmpty()) onChunk(committed, pending)
         }
+        val rest = cl.finish()
+        if (rest.isNotEmpty()) onChunk(rest, "")
+    }
+
+    private fun pumpStderr(stream: InputStream) {
+        val cl = TtyCleaner()
+        val buf = ByteArray(4096)
+        while (true) {
+            val n = runCatching { stream.read(buf) }.getOrNull() ?: break
+            if (n <= 0) break
+            val (committed, _) = cl.feed(buf, n)
+            if (committed.isNotEmpty()) forwardStderr(committed)
+        }
+        val rest = cl.finish()
+        if (rest.isNotEmpty()) forwardStderr(rest)
     }
 
     /** stderr 走清洗后转发，但过滤 ptyhost 的 `PTY1`/`PTY0` 模式标记并据此置 [ptyMode]。 */
-    private fun forwardStderr(chunk: String) {
-        errTail.append(chunk)
+    private fun forwardStderr(lines: String) {
+        errTail.append(lines)
         val text = errTail.toString()
         val lastNl = text.lastIndexOf('\n')
         if (lastNl < 0) return // 半行，攒着
@@ -107,45 +125,109 @@ class ShellSession internal constructor(
                 }
             }
         }
-        if (kept.isNotEmpty()) onChunk(kept.toString() + "\n")
+        if (kept.isNotEmpty()) onErr(kept.toString() + "\n")
     }
 
-    /** 把原始输出清洗成可显示文本：UTF-8 增量解码 + 剥离 ANSI + \r\n 归一化。 */
-    private fun clean(buf: ByteArray, n: Int): String {
-        val decoded = decoder.decode(java.nio.ByteBuffer.wrap(buf, 0, n)) ?: return ""
-        val sb = StringBuilder(decoded.length)
-        var i = 0
-        while (i < decoded.length) {
-            val ch = decoded[i]
-            when {
-                inEsc -> {
-                    when {
-                        ch in '@'..'~' || ch == '\u0007' -> inEsc = false
-                        else -> Unit
+    /**
+     * 终端输出清洗器（每条泵线程各持一个，勿跨线程共享）。
+     * 输出 = UTF-8 增量解码 + ANSI 转义剥离 + 终端行语义：
+     * `\r` 把光标送回行首（后续字符覆盖同行，进度条因此"收回"），
+     * `\n` 提交当前行；未提交的尾巴（如等待中的 `# ` 提示符）作为 pending 返回。
+     */
+    private class TtyCleaner {
+        private val decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        private val cur = StringBuilder()
+        private var pendingCr = false
+        /** 转义状态机：0=无 1=刚见 ESC 2=CSI 3=OSC 4=charset 指定（再吃 1 字符）。 */
+        private var esc = 0
+
+        /** 喂入一段原始字节，返回 (已提交行文本, 悬挂行)。 */
+        fun feed(buf: ByteArray, n: Int): Pair<String, String> {
+            val decoded = decoder.decode(ByteBuffer.wrap(buf, 0, n)) ?: return "" to ""
+            val out = StringBuilder()
+            var i = 0
+            while (i < decoded.length) {
+                val b = decoded[i].code
+                when (esc) {
+                    1 -> {
+                        // 刚见到 ESC，由下一个字符定状态
+                        when {
+                            b == 0x5B -> esc = 2 // [ → CSI
+                            b == 0x5D -> esc = 3 // ] → OSC
+                            b == 0x28 || b == 0x29 -> esc = 4 // ( ) → charset
+                            else -> esc = 0 // 其他单字符转义（ESC c / ESC \ 等）
+                        }
+                        i++
                     }
-                    i++
-                }
-                ch == '\u001B' -> {
-                    inEsc = true
-                    i++
-                }
-                ch == '\r' -> {
-                    sb.append('\n')
-                    i++
-                    if (i < decoded.length && decoded[i] == '\n') i++
-                }
-                ch == '\n' -> {
-                    sb.append('\n')
-                    i++
-                }
-                ch.code in 1..8 || ch.code in 14..31 -> i++ // 保留 \t
-                else -> {
-                    sb.append(ch)
-                    i++
+                    2 -> {
+                        // CSI：参数 0x30..0x3F / 中间 0x20..0x2F，最终字节 0x40..0x7E
+                        when {
+                            b in 0x30..0x3F || b in 0x20..0x2F -> i++
+                            b in 0x40..0x7E -> {
+                                esc = 0
+                                i++
+                            }
+                            else -> esc = 0 // 控制字符：终止转义，按普通字符重新处理
+                        }
+                        continue
+                    }
+                    3 -> {
+                        // OSC：到 BEL 或 ST(ESC\) 结束
+                        when {
+                            b == 0x07 -> {
+                                esc = 0
+                                i++
+                            }
+                            b == 0x1B -> {
+                                esc = 1
+                                i++
+                            }
+                            else -> i++
+                        }
+                        continue
+                    }
+                    4 -> {
+                        esc = 0 // charset 指定符，吃掉这 1 个字符
+                        i++
+                    }
+                    else -> {
+                        when {
+                            b == 0x1B -> esc = 1
+                            b == 0x0D -> pendingCr = true // 行内覆盖待命
+                            b == 0x0A -> {
+                                commit(out)
+                                pendingCr = false
+                            }
+                            b in 1..8 || b in 14..31 -> Unit // 丢控制字符（保留 \t）
+                            else -> {
+                                if (pendingCr) {
+                                    cur.setLength(0) // 覆盖：丢弃旧行内容
+                                    pendingCr = false
+                                }
+                                cur.append(decoded[i])
+                            }
+                        }
+                        i++
+                    }
                 }
             }
+            return out.toString() to cur.toString()
         }
-        return sb.toString()
+
+        private fun commit(out: StringBuilder) {
+            if (cur.isNotEmpty()) out.append(cur)
+            cur.setLength(0)
+            out.append('\n')
+        }
+
+        /** 流结束后剩余的未终结行（补换行收尾）。 */
+        fun finish(): String {
+            val s = if (cur.isNotEmpty()) cur.toString() + "\n" else ""
+            cur.setLength(0)
+            return s
+        }
     }
 
     companion object {
@@ -158,7 +240,8 @@ class ShellSession internal constructor(
             context: Context,
             rootfs: File,
             workspace: File,
-            onChunk: (String) -> Unit,
+            onChunk: (String, String) -> Unit,
+            onErr: (String) -> Unit,
             onExit: () -> Unit
         ): ShellSession? {
             val proot = Shell.prootBinary(context) ?: return null
@@ -193,7 +276,7 @@ class ShellSession internal constructor(
             } catch (e: Exception) {
                 return null
             }
-            val session = ShellSession(proc, onChunk, onExit)
+            val session = ShellSession(proc, onChunk, onErr, onExit)
             session.start()
             return session
         }
