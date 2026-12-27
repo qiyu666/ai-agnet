@@ -317,8 +317,6 @@ class ShellSession internal constructor(
                 // 兜底 PS1：裸 pty termios 下部分 shell 启动慢/初始化不出提示符，用户 .profile/.bashrc 里设过的会覆盖
                 putAll(Shell.containerEnv(context, rt, true))
             }
-            // 单行运行时标记（排障用；后续稳定后可删）
-            onErr("# rt: ${if (rt.isTawcroot) "tawcroot" else "proot"}\n")
             val proc = try {
                 pb.start()
             } catch (e: Exception) {
