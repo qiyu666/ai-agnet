@@ -296,9 +296,17 @@ class ShellSession internal constructor(
             onErr: (String) -> Unit,
             onExit: () -> Unit
         ): ShellSession? {
-            val rt = Shell.runtime(context) ?: return null
+            var rt = Shell.runtime(context) ?: return null
             if (!rootfs.isDirectory) return null
             workspace.mkdirs()
+            // tawcroot 一次性探活（失败自动回退 proot 并提示，本进程内不再重试）
+            if (rt.isTawcroot) {
+                Shell.ensureTawcrootProbe(context, rt, rootfs, workspace)
+                if (Shell.tawcrootBroken) {
+                    onErr("# tawcroot 不可用（${Shell.probeNote}），已回退 proot\n")
+                    rt = Shell.prootBinary(context)?.let { ContainerRuntime(it, false) } ?: return null
+                }
+            }
             // ptyhost（静态 aarch64）从 jniLibs 拷到 guest 可见的 workspace/.bin/
             val ptyHost = deployPtyHost(context, workspace)
             val guestCmd = if (ptyHost != null) listOf(ptyHost, "/bin/sh", "-i") else listOf("/bin/sh")
@@ -309,6 +317,8 @@ class ShellSession internal constructor(
                 // 兜底 PS1：裸 pty termios 下部分 shell 启动慢/初始化不出提示符，用户 .profile/.bashrc 里设过的会覆盖
                 putAll(Shell.containerEnv(context, rt, true))
             }
+            // 单行运行时标记（排障用；后续稳定后可删）
+            onErr("# rt: ${if (rt.isTawcroot) "tawcroot" else "proot"}\n")
             val proc = try {
                 pb.start()
             } catch (e: Exception) {

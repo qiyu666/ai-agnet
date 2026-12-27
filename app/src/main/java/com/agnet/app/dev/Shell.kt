@@ -5,6 +5,7 @@ import android.os.Build
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -43,6 +44,58 @@ object Shell {
 
     private const val MAX_CAPTURE = 200_000
 
+    /** tawcroot 探活失败后置位：本进程内后续会话/命令直接走 proot，不再重试。 */
+    @Volatile
+    internal var tawcrootBroken = false
+
+    /** 探活失败原因（终端提示用）。 */
+    @Volatile
+    internal var probeNote = ""
+
+    private var probeDone = false
+
+    /** 一次性探活（全进程 memo）：在 tawcroot 里跑一组 `ln`/`mv`。失败时置 [tawcrootBroken]。 */
+    internal fun ensureTawcrootProbe(
+        context: Context,
+        rt: ContainerRuntime,
+        rootfs: File,
+        workspace: File
+    ) {
+        if (!rt.isTawcroot) return
+        synchronized(this) {
+            if (probeDone) return
+            probeDone = true
+            val note = probeTawcroot(context, rt, rootfs, workspace)
+            tawcrootBroken = note != null
+            probeNote = note ?: ""
+        }
+    }
+
+    /** 成功返回 null；失败返回诊断文本（供终端展示）。 */
+    private fun probeTawcroot(context: Context, rt: ContainerRuntime, rootfs: File, workspace: File): String? {
+        return try {
+            val argv = buildArgv(
+                rt, rootfs, workspace,
+                listOf("/bin/sh", "-c", "cd /tmp; echo x > .agnet_probe && ln .agnet_probe .agnet_probe2 && mv .agnet_probe2 .agnet_probe3 && rm -f .agnet_probe .agnet_probe2 .agnet_probe3 && echo AGNET_PROBE_OK")
+            )
+            val pb = ProcessBuilder(argv).directory(hostCwd(rt, context, workspace))
+            pb.redirectErrorStream(true)
+            pb.environment().putAll(containerEnv(context, rt, false))
+            val p = pb.start()
+            val finished = p.waitFor(10, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                return "tawcroot 探活超时（10s）"
+            }
+            val out = p.inputStream.bufferedReader().readText().trim()
+            val rc = p.exitValue()
+            if (rc == 0 && out.contains("AGNET_PROBE_OK")) null
+            else "tawcroot 探活失败 rc=$rc 输出=${out.take(200).ifEmpty { "（无输出）" }}"
+        } catch (e: Exception) {
+            "tawcroot 探活异常：${e.message}"
+        }
+    }
+
     /** The bundled proot executable (jniLibs/arm64-v8a/libproot.so), if available on this ABI. */
     fun prootBinary(context: Context): File? {
         val f = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
@@ -70,7 +123,9 @@ object Shell {
     /**
      * Build the argv that enters [rootfs] and runs [guestCmd]:
      * - tawcroot: `tawcroot -s -r ROOTFS -b SRC:DST... -- CMD` (no -0/-w/--link2symlink;
-     *   host cwd must land inside the rootfs or a bind, else guest getcwd() fails)
+     *   host cwd must land inside the rootfs or a bind, else guest getcwd() fails;
+     *   no /dev/urandom->/dev/random bind: tawcroot refuses cross-node binds and aborts,
+     *   ainet ships without it too — modern guest code uses getrandom()/urandom)
      * - proot:   `proot -r ROOTFS -0 -b ... -w /root/workspace CMD`
      */
     internal fun buildArgv(rt: ContainerRuntime, rootfs: File, workspace: File, guestCmd: List<String>): List<String> =
@@ -83,7 +138,6 @@ object Shell {
                 "-b", "/proc:/proc",
                 "-b", "/sys:/sys",
                 "-b", "/system:/system",
-                "-b", "/dev/urandom:/dev/random",
                 "-b", "${workspace.absolutePath}:/root/workspace",
                 "--"
             ) + guestCmd
@@ -131,7 +185,7 @@ object Shell {
         timeoutSec: Int
     ): ShellResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val rt = runtime(context)
+        var rt = runtime(context)
             ?: return@withContext ShellResult(
                 127, "", "内置运行时不可用（仅 arm64 设备支持）", false, 0, command
             )
@@ -141,6 +195,11 @@ object Shell {
             )
         }
         workspace.mkdirs()
+        // tawcroot 探活失败时静默回退 proot
+        if (rt.isTawcroot) {
+            ensureTawcrootProbe(context, rt, rootfs, workspace)
+            if (tawcrootBroken) rt = prootBinary(context)?.let { ContainerRuntime(it, false) } ?: rt
+        }
         val argv = buildArgv(rt, rootfs, workspace, listOf("/bin/sh", "-c", command))
         val proc = try {
             ProcessBuilder(argv)
