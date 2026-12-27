@@ -18,14 +18,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.LocalTextStyle
@@ -60,6 +64,7 @@ import com.agnet.app.ui.theme.TerminalThemes
  * 点屏幕任意空白处弹出软键盘，输入写入隐藏焦点框；⏎ / 键盘发送即提交该行。
  * 与「工作区」页共享同一个持久 shell 会话（DevViewModel key = "dev"）。
  */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TermScreen(app: App, onBack: () -> Unit) {
     val vm: DevViewModel = viewModel(
@@ -89,6 +94,8 @@ fun TermScreen(app: App, onBack: () -> Unit) {
         withFrameNanos { }
         scroll.scrollTo(scroll.maxValue)
     }
+
+    LaunchedEffect(Unit) { vm.refresh() }
 
     Column(
         Modifier
@@ -139,6 +146,36 @@ fun TermScreen(app: App, onBack: () -> Unit) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)
             ) {
                 Text(if (autoFollow) "跟随" else "暂停跟随", fontSize = 12.sp, color = fg.copy(alpha = 0.8f))
+            }
+        }
+
+        // rootfs 切换行
+        if (ui.roots.isNotEmpty()) {
+            FlowRow(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ui.roots.forEach { r ->
+                    val selected = r.active
+                    Surface(
+                        onClick = { if (!selected) vm.setActive(r.name) },
+                        enabled = !selected,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) fg.copy(alpha = 0.16f) else fg.copy(alpha = 0.05f)
+                    ) {
+                        Text(
+                            text = if (selected) "● ${r.name}" else r.name,
+                            color = if (selected) fg else fg.copy(alpha = 0.65f),
+                            fontSize = 10.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
             }
         }
 

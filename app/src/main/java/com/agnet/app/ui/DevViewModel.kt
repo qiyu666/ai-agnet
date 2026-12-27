@@ -146,7 +146,12 @@ class DevViewModel(private val app: App) : ViewModel() {
     fun setActive(name: String) {
         app.settings.update { it.copy(activeRoot = name) }
         killSession()
-        _ui.update { it.copy(activeRoot = name) }
+        _ui.update {
+            it.copy(
+                activeRoot = name,
+                termText = trimTerm(it.termText + "\n（已切换到 $name；下次发送命令自动开新 shell）\n")
+            )
+        }
         refresh()
     }
 
