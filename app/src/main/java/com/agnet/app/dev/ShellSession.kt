@@ -278,6 +278,9 @@ class ShellSession internal constructor(
                 put("TERM", "xterm")
                 put("LANG", "C.UTF-8")
                 put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+                // 兜底提示符：裸 pty termios 下部分 shell 启动慢/初始化不出提示符；
+                // 环境变量默认值，用户 .profile/.bashrc 里自己设过的 PS1 会覆盖它
+                put("PS1", "# ")
             }
             val proc = try {
                 pb.start()
