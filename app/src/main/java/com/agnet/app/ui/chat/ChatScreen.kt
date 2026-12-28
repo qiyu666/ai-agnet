@@ -115,6 +115,7 @@ import com.agnet.app.data.repo.TcJson
 import com.agnet.app.ui.MarkdownText
 import com.agnet.app.ui.TypingDots
 import com.agnet.app.ui.theme.LocalPalette
+import com.agnet.app.ui.theme.Palette
 import com.google.gson.Gson
 import kotlinx.coroutines.launch
 
@@ -708,51 +709,91 @@ private fun ToolCallsPanel(calls: List<TcJson>, all: List<MessageEntity>) {
         all.forEach { if (it.role == "tool") map[it.toolCallId] = it.content }
         map
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        calls.forEach { call ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(p.card)
-                    .padding(10.dp)
+    // 单个工具直接展开；多个可折叠（默认收起，点头部展开）
+    if (calls.size == 1) {
+        ToolCallCard(calls[0], results[calls[0].id], p)
+    } else {
+        var expanded by remember { mutableStateOf(false) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(p.card)
+                .padding(10.dp)
+        ) {
+            Row(
+                Modifier.clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Build,
-                        contentDescription = null,
-                        tint = p.accent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        toolDisplayName(call.name),
-                        color = p.accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        toolArgsSummary(call),
-                        color = p.sub,
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
+                Icon(Icons.Rounded.Build, null, tint = p.accent, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = results[call.id]?.take(400) ?: "（未执行）",
-                    color = p.text.copy(alpha = 0.85f),
+                    "已执行 ${calls.size} 步",
+                    color = p.accent,
                     fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.weight(1f))
+                CollapsibleArrow(expanded, p)
+            }
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                calls.forEachIndexed { i, call ->
+                    if (i > 0) Spacer(Modifier.height(4.dp))
+                    ToolCallCard(call, results[call.id], p)
+                }
+            } else {
+                Spacer(Modifier.height(4.dp))
+                val last = calls.last()
+                Text(
+                    "${toolDisplayName(last.name)}  ${toolArgsSummary(last)}",
+                    color = p.sub, fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
         }
+    }
+}
+
+/** 折叠/展开箭头，点击切换状态（由外层 remember 控制）。 */
+@Composable
+private fun CollapsibleArrow(expanded: Boolean, p: Palette) {
+    Icon(
+        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+        contentDescription = "展开/折叠",
+        tint = p.sub,
+        modifier = Modifier.size(14.dp)
+    )
+}
+
+@Composable
+private fun ToolCallCard(call: TcJson, result: String?, p: Palette) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.bg)
+            .padding(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(toolDisplayName(call.name), color = p.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                toolArgsSummary(call),
+                color = p.sub, fontSize = 10.5.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = result?.take(400) ?: "（未执行）",
+            color = p.text.copy(alpha = 0.85f),
+            fontSize = 11.5.sp, lineHeight = 16.sp,
+            maxLines = 4, overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
