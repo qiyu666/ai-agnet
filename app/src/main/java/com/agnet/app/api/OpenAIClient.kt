@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -32,6 +33,9 @@ sealed interface StreamEvent {
     ) : StreamEvent
 
     data class Done(val finishReason: String?, val usage: Usage? = null) : StreamEvent
+
+    /** 429 限流自动重试提示（UI 可显示给用户看）。 */
+    data class RetryNotice(val attempt: Int, val maxAttempts: Int, val waitSec: Int) : StreamEvent
 }
 
 /** Minimal streaming client for OpenAI-compatible /chat/completions endpoints. */
@@ -110,19 +114,37 @@ class OpenAIClient {
             .header("Content-Type", "application/json")
             .post(gson.toJson(body).toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(request).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException("请求失败（HTTP ${resp.code}）：${errorMessage(raw)}")
+        // 429 限流自动重试：最多 6 次，每次等 60 秒（共约 6 分钟）
+        suspend fun executeWithRetry(): String {
+            var attempt = 0
+            while (true) {
+                val resp = http.newCall(request).execute()
+                val raw = resp.use { it.body?.string().orEmpty() }
+                if (!resp.isSuccessful) {
+                    val isRateLimit = resp.code == 429 || looksLikeRateLimit(raw)
+                    if (isRateLimit && attempt < 6) {
+                        attempt++
+                        delay(60_000)
+                        continue
+                    }
+                    throw IOException("请求失败（HTTP ${resp.code}）：${errorMessage(raw)}")
+                }
+                val chunk = runCatching { gson.fromJson(raw, Chunk::class.java) }.getOrNull()
+                    ?: throw IOException("无法解析响应：${raw.take(200)}")
+                val sb = StringBuilder()
+                for (c in chunk.choices) {
+                    sb.append(c.message.content ?: "")
+                }
+                return sb.toString().trim()
             }
-            val chunk = runCatching { gson.fromJson(raw, Chunk::class.java) }.getOrNull()
-                ?: throw IOException("无法解析响应：${raw.take(200)}")
-            val sb = StringBuilder()
-            for (c in chunk.choices) {
-                sb.append(c.message.content ?: "")
-            }
-            sb.toString().trim()
         }
+        executeWithRetry()
+    }
+
+    /** 部分网关把 429 包在 HTTP 500 的 JSON 里，按错误文本兜底识别。 */
+    private fun looksLikeRateLimit(raw: String): Boolean {
+        val t = raw.lowercase()
+        return "rate" in t && ("limit" in t || "limited" in t) || t.contains("429")
     }
 
     private fun optInt(o: JsonObject, vararg keys: String): Int? {
@@ -166,27 +188,57 @@ class OpenAIClient {
             .post(gson.toJson(body).toRequestBody("application/json".toMediaType()))
             .build()
 
+        // 429 自动重试：最多 6 次、每次等 60 秒（共约 6 分钟），期间发 RetryNotice 给 UI
         return callbackFlow {
-            val call = http.newCall(request)
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    close(IOException("网络错误：${e.message ?: "连接失败"}", e))
-                }
+            var attempts = 0
+            var cancelled = false
+            val activeCalls = mutableListOf<Call>()
 
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        response.use { resp -> handleResponse(resp) }
-                        close()
-                    } catch (e: Throwable) {
-                        close(e)
+            fun issue() {
+                if (cancelled) return
+                val call = http.newCall(request)
+                activeCalls += call
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cancelled) return
+                        cancelled = true
+                        close(IOException("网络错误：${e.message ?: "连接失败"}", e))
                     }
-                }
 
-                private fun handleResponse(resp: Response) {
-                    if (!resp.isSuccessful) {
-                        val raw = resp.body?.string().orEmpty()
-                        throw IOException("请求失败（HTTP ${resp.code}）：${errorMessage(raw)}")
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cancelled) {
+                            response.close()
+                            return
+                        }
+                        try {
+                            if (!response.isSuccessful) {
+                                val raw = response.body?.string().orEmpty()
+                                val rateLimited = response.code == 429 || looksLikeRateLimit(raw)
+                                if (rateLimited && attempts < 6) {
+                                    attempts++
+                                    response.close()
+                                    trySend(StreamEvent.RetryNotice(attempts, 6, 60))
+                                    // 等 60 秒后重发（在回调线程同步等待；期间用户取消会走 close 异常路径）
+                                    Thread.sleep(60_000)
+                                    issue()
+                                } else {
+                                    cancelled = true
+                                    close(IOException("请求失败（HTTP ${response.code}）：${errorMessage(raw)}"))
+                                }
+                                return
+                            }
+                            response.use { resp -> handleResponse(resp) }
+                            cancelled = true
+                            close()
+                        } catch (e: Throwable) {
+                            if (!cancelled) {
+                                cancelled = true
+                                close(e)
+                            }
+                        }
                     }
+
+                    private fun handleResponse(resp: Response) {
                     val source = resp.body?.source() ?: throw IOException("响应为空")
                     val contentType = resp.header("Content-Type").orEmpty()
                     var finishReason: String? = null
@@ -246,7 +298,12 @@ class OpenAIClient {
                     }
                 }
             })
-            awaitClose { call.cancel() }
+            }
+            issue()
+            awaitClose {
+                cancelled = true
+                activeCalls.forEach { it.cancel() }
+            }
         }.buffer(Channel.UNLIMITED)
     }
 

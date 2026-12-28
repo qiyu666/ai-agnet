@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
@@ -853,6 +854,32 @@ private fun StreamingRow(ui: ChatUiState) {
                 MarkdownText(ui.streamText)
             } else if (ui.liveTools.isEmpty()) {
                 TypingDots(Modifier.padding(top = 4.dp, bottom = 4.dp))
+            }
+            if (ui.streamNotice.isNotBlank()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.warn.copy(alpha = 0.12f))
+                        .border(1.dp, p.warn.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.HourglassBottom,
+                        contentDescription = null,
+                        tint = p.warn,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = ui.streamNotice,
+                        color = p.warn,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }

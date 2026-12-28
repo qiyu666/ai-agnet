@@ -40,6 +40,8 @@ data class ChatUiState(
     val isStreaming: Boolean = false,
     val streamText: String = "",
     val streamReasoning: String = "",
+    /** 429 限流自动重试提示（重试中显示，出内容后清除）。 */
+    val streamNotice: String = "",
     val liveTools: List<LiveTool> = emptyList(),
     val error: String? = null,
     /** 正在压缩上下文（调用模型生成摘要）。 */
@@ -372,6 +374,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                     isStreaming = true,
                     streamText = "",
                     streamReasoning = "",
+                    streamNotice = "",
                     liveTools = emptyList(),
                     error = null
                 )
@@ -387,11 +390,11 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                     when (ev) {
                         is StreamEvent.Text -> {
                             content.append(ev.text)
-                            _ui.update { it.copy(streamText = content.toString()) }
+                            _ui.update { it.copy(streamText = content.toString(), streamNotice = "") }
                         }
                         is StreamEvent.Reasoning -> {
                             reasoning.append(ev.text)
-                            _ui.update { it.copy(streamReasoning = reasoning.toString()) }
+                            _ui.update { it.copy(streamReasoning = reasoning.toString(), streamNotice = "") }
                         }
                         is StreamEvent.ToolDelta -> {
                             val a = acc.getOrPut(ev.index) { ToolAcc() }
@@ -410,6 +413,13 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                             }
                         }
                         is StreamEvent.Done -> finishReason = ev.finishReason
+                        is StreamEvent.RetryNotice -> {
+                            _ui.update {
+                                it.copy(
+                                    streamNotice = "触发限流（429），第 ${ev.attempt}/${ev.maxAttempts} 次自动重试，${ev.waitSec}s 后继续…"
+                                )
+                            }
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -463,9 +473,10 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
         _ui.update {
             it.copy(
                 isStreaming = false,
-                streamText = "",
-                streamReasoning = "",
-                liveTools = emptyList(),
+                    streamText = "",
+                    streamReasoning = "",
+                    streamNotice = "",
+                    liveTools = emptyList(),
                 error = null // 无步数上限，由上下文窗口自然兜底
             )
         }

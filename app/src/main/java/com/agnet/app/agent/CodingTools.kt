@@ -305,7 +305,8 @@ class ShellTool(private val app: App) : AgentTool {
             "工作目录在该环境中挂载为 /root/workspace 且是默认工作目录，可运行 python3、node、git、gcc、apt/apk 等。" +
             "如果 git 不存在，可以先安装（Alpine: apk add git；Ubuntu: apt-get update && apt-get install -y git）。" +
             "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。" +
-            "长命令（apt install / pip install / 编译等耗时操作）用 background=true 后台执行，立即返回 job_id，用 check_bg 查进度。"
+            "长命令（apt install / pip install / 编译等耗时操作）用 background=true 后台执行，立即返回 job_id；" +
+            "需要等它完成后继续后续步骤时，调用 wait_bg(job_id) 阻塞等待（结束后自动继续），或随时用 check_bg 查进度。"
     override val parameters = mapOf(
         "type" to "object",
         "properties" to mapOf(
@@ -394,6 +395,61 @@ class CheckBgTool(private val app: App) : AgentTool {
             "RUNNING" -> "任务 $jobId 仍在运行中。最近输出:\n$log"
             "DONE" -> "任务 $jobId 已完成。输出:\n$log"
             else -> "任务 $jobId 状态未知。输出:\n$log"
+        }
+    }
+}
+
+/**
+ * 阻塞等待后台任务结束（每 10 秒轮询一次，最长 [maxWaitSec]），
+ * 让 agent 在同一轮对话里"任务结束后自动继续"，不必让用户手动发消息唤醒。
+ */
+class WaitBgTool(private val app: App) : AgentTool {
+    override val name = "wait_bg"
+    override val description =
+        "阻塞等待后台命令结束，然后返回其最终输出。" +
+            "用 execute_shell(background=true) 启动 apt/pip install 等耗时任务后，" +
+            "调用本工具等待其完成再继续后续步骤（不需要用户手动干预）。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "job_id" to mapOf("type" to "string", "description" to "execute_shell background 返回的 job_id"),
+            "max_wait_sec" to mapOf("type" to "integer", "description" to "最多等待秒数，默认 600，最大 1800；到限任务仍在跑则返回当前进度")
+        ),
+        "required" to listOf("job_id")
+    )
+
+    override suspend fun run(args: JsonObject): String {
+        val jobId = args.strArg("job_id").trim()
+        if (jobId.isEmpty()) return "缺少 job_id 参数"
+        val maxWait = args.intArg("max_wait_sec", 600).coerceIn(30, 1800)
+        val active = app.settings.settings.value.activeRoot
+        val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
+        if (rootfs == null || !rootfs.isDirectory) return "rootfs 不可用"
+        if (Shell.runtime(app) == null) return "容器运行时不可用"
+        val logFile = "/root/workspace/.bg/$jobId.log"
+        val pidFile = "/root/workspace/.bg/$jobId.pid"
+
+        val probe = "if [ -f '" + pidFile + "' ] && kill -0 \$(cat '" + pidFile + "') 2>/dev/null" +
+            "; then echo ALIVE; else echo GONE; fi"
+
+        val deadline = System.currentTimeMillis() + maxWait * 1000L
+        var alive = true
+        while (System.currentTimeMillis() < deadline) {
+            val r = Shell.runProot(app, rootfs, app.wsDir(), probe, 20)
+            alive = r.stdout.contains("ALIVE")
+            if (!alive) break
+            kotlinx.coroutines.delay(10_000)
+        }
+        // 最终读日志尾部
+        val final = Shell.runProot(
+            app, rootfs, app.wsDir(),
+            "tail -80 '$logFile' 2>/dev/null || echo '(无日志)'", 20
+        )
+        val log = final.stdout.trim()
+        return if (alive) {
+            "任务 $jobId 在 ${maxWait}s 内仍未结束，最新输出:\n$log\n可用 wait_bg 再次等待或用 check_bg 查看。"
+        } else {
+            "任务 $jobId 已结束，最后输出:\n$log"
         }
     }
 }
