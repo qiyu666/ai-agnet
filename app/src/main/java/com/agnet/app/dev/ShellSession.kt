@@ -286,6 +286,8 @@ class ShellSession internal constructor(
             var rt = Shell.runtime(context) ?: return null
             if (!rootfs.isDirectory) return null
             workspace.mkdirs()
+            // 把设备当前网络的 DNS 写进 guest /etc/resolv.conf，否则容器内 apt 解析不了域名而卡死
+            Shell.writeResolvConf(context, rootfs)
             // tawcroot 一次性探活（失败自动回退 proot 并提示，本进程内不再重试）
             if (rt.isTawcroot) {
                 Shell.ensureTawcrootProbe(context, rt, rootfs, workspace)

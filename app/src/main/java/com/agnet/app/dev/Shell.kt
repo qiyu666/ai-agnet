@@ -2,6 +2,7 @@ package com.agnet.app.dev
 
 import android.content.Context
 import android.os.Build
+import android.net.ConnectivityManager
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -121,6 +122,41 @@ object Shell {
             ?: prootBinary(context)?.let { ContainerRuntime(it, false) }
 
     /**
+     * Write the host device's active-network DNS into the guest /etc/resolv.conf so apt/curl
+     * can resolve hostnames.
+     *
+     * The downloaded rootfs image ships /etc/resolv.conf as a dangling symlink (to
+     * /run/resolvconf which doesn't exist in the container) or an empty file; the Android
+     * system's /system/etc/resolv.conf is also unavailable on 10+. Without this, `apt-get
+     * update` hangs on name resolution and the whole agent command chain times out.
+     * Falls back to public DNS (Ali 223.5.5.5 / 114 119.29.29.29, reachable on mobile data)
+     * when no system DNS is discoverable. Overwritten before every session/command so it
+     * follows the active network (cheap: tiny file).
+     */
+    fun writeResolvConf(context: Context, rootfs: File) {
+        val sysDns = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching emptyList<String>()
+            val net = cm.activeNetwork ?: return@runCatching emptyList<String>()
+            @Suppress("DEPRECATION")
+            val dns = cm.getLinkProperties(net)?.dnsServers ?: return@runCatching emptyList<String>()
+            dns.mapNotNull { it.hostAddress }.distinct()
+        }.getOrDefault(emptyList())
+        val servers = (sysDns + listOf("223.5.5.5", "119.29.29.29")).distinct().take(4)
+        if (servers.isEmpty()) return
+        val target = File(rootfs, "etc/resolv.conf")
+        runCatching {
+            // Dangling symlink in the image: exists() is false, but delete() still removes the link itself.
+            target.delete()
+            target.writeText(
+                "# written by agnet from the device's active network\n" +
+                servers.joinToString("\n") { "nameserver $it" } + "\n" +
+                "options timeout:2 attempts:2\n"
+            )
+        }
+    }
+
+    /**
      * Build the argv that enters [rootfs] and runs [guestCmd]:
      * - tawcroot: `tawcroot -s -r ROOTFS -b SRC:DST... -- CMD` (no -0/-w/--link2symlink;
      *   host cwd must land inside the rootfs or a bind, else guest getcwd() fails;
@@ -195,6 +231,7 @@ object Shell {
             )
         }
         workspace.mkdirs()
+        writeResolvConf(context, rootfs) // 容器内 apt/curl 需要能解析域名（镜像里的 resolv.conf 是悬空链接/空文件）
         // tawcroot 探活失败时静默回退 proot
         if (rt.isTawcroot) {
             ensureTawcrootProbe(context, rt, rootfs, workspace)
