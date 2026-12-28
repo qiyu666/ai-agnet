@@ -61,11 +61,14 @@ sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val lang: String, val code: String) : MdBlock
     data object Hr : MdBlock
+    data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
 }
 
 object Markdown {
     private val orderedRe = Regex("^\\d+[.)]\\s+")
     private val bulletRe = Regex("^[-*+]\\s+")
+    /** 表格分隔行：|---|---| 或 |:---:|---| */
+    private val tableSepRe = Regex("^\\|[ \\-:]+\\|([ \\-:|]+)$")
 
     fun parse(src: String): List<MdBlock> {
         val lines = src.replace("\r\n", "\n").replace('\r', '\n').split('\n')
@@ -133,6 +136,29 @@ object Markdown {
                 orderedRe.containsMatchIn(line) -> {
                     flushPara(); flushBullets(); flushQuote()
                     numbered += orderedRe.replaceFirst(line, "")
+                }
+                // 表格：连续的 | 开头行（第一行=表头，第二行=分隔行，之后=数据行）
+                line.startsWith("|") && line.endsWith("|") -> {
+                    flushAll()
+                    val tableLines = mutableListOf<String>()
+                    while (i < lines.size) {
+                        val tl = lines[i].trim()
+                        if (tl.startsWith("|") && tl.endsWith("|")) {
+                            tableLines += tl
+                            i++
+                        } else break
+                    }
+                    i-- // 外层 i++ 会前进
+                    // 解析：去掉首尾 |，按 | 分割
+                    fun splitRow(s: String): List<String> =
+                        s.removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+                    // 第二行是分隔行（|---|---|），跳过
+                    val dataLines = tableLines.filterNot { tableSepRe.matches(it) }
+                    if (dataLines.size >= 1) {
+                        val header = splitRow(dataLines[0])
+                        val rows = dataLines.drop(1).map { splitRow(it) }
+                        if (header.isNotEmpty()) blocks += MdBlock.Table(header, rows)
+                    }
                 }
                 else -> {
                     flushBullets(); flushNumbered(); flushQuote()
@@ -333,6 +359,44 @@ fun MarkdownText(
                         .height(1.dp)
                         .background(p.border)
                 )
+                is MdBlock.Table -> {
+                    // 简单表格：固定列宽，横向可滚，带上下边框
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                            .padding(vertical = 6.dp)
+                    ) {
+                        // 表头
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                            block.header.forEach { cell ->
+                                Text(
+                                    text = cell,
+                                    fontSize = fontSize * 0.85f,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.accent,
+                                    modifier = Modifier.width(80.dp)
+                                )
+                            }
+                        }
+                        // 分隔线
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(p.border))
+                        // 数据行
+                        block.rows.forEach { row ->
+                            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 3.dp)) {
+                                row.forEach { cell ->
+                                    Text(
+                                        text = cell,
+                                        fontSize = fontSize * 0.85f,
+                                        color = p.text,
+                                        modifier = Modifier.width(80.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
