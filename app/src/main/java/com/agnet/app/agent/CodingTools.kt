@@ -337,12 +337,14 @@ class ShellTool(private val app: App) : AgentTool {
             return "内置容器运行时在当前设备不可用（需要 arm64 设备）。"
         }
         if (background) {
-            // 后台模式：nohup + & 丢后台，输出写日志文件，立即返回 job_id
+            // 后台模式：子 shell 包裹命令，输出写日志，立即返回 job_id + pid
             val jobId = "bg_" + System.currentTimeMillis().toString(36)
             val logFile = "/root/workspace/.bg/$jobId.log"
-            val bgCommand = "mkdir -p /root/workspace/.bg && nohup sh -c '$command' > $logFile 2>&1 & echo \${!} > /root/workspace/.bg/$jobId.pid; echo \"$jobId\""
-            val result = Shell.runProot(app, rootfs, app.wsDir(), bgCommand, 10)
-            val pid = result.stdout.lineSequence().lastOrNull()?.trim().orEmpty()
+            val pidFile = "/root/workspace/.bg/$jobId.pid"
+            val bgCmd = "mkdir -p /root/workspace/.bg; (" + command + ") > " +
+                logFile + " 2>&1 & echo \$! > " + pidFile + "; cat " + pidFile
+            val result = Shell.runProot(app, rootfs, app.wsDir(), bgCmd, 10)
+            val pid = result.stdout.trim()
             return "后台任务已启动（job=$jobId, pid=$pid）\n" +
                 "命令: $command\n" +
                 "日志: $logFile\n" +
@@ -376,11 +378,14 @@ class CheckBgTool(private val app: App) : AgentTool {
         if (Shell.runtime(app) == null) return "容器运行时不可用"
         val logFile = "/root/workspace/.bg/$jobId.log"
         val pidFile = "/root/workspace/.bg/$jobId.pid"
-        // 检查进程是否还在跑 + 读日志尾部（用 sh -c 避免 Kotlin 字符串里 $ 被插值）
-        val shellCmd = "if [ -f \"$pidFile\" ]; then P=\$(cat \"$pidFile\"); if kill -0 \"$P\" 2>/dev/null; then echo RUNNING; else echo DONE; fi; else echo UNKNOWN; fi; echo ---LOG---; tail -$tail \"$logFile\" 2>/dev/null || echo '(无日志)'; echo ---END---"
-        val cmd = "sh -c '$shellCmd'"
-        val result = Shell.runProot(app, rootfs, app.wsDir(), cmd, 30)
-        val status = result.stdout.lineSequence().firstOrNull()?.trim() ?: "UNKNOWN"
+        // 检查后台进程是否存活 + 读日志尾部（\$ 在 Kotlin 里产生字面 $，供 shell 解释）
+        val checkCmd = "if [ -f '" + pidFile + "' ] && kill -0 \$(cat '" + pidFile + "') 2>/dev/null" +
+            "; then echo RUNNING; else echo DONE; fi" +
+            "; echo ---LOG---" +
+            "; tail -" + tail + " '" + logFile + "' 2>/dev/null || echo '(无日志)'" +
+            "; echo ---END---"
+        val result = Shell.runProot(app, rootfs, app.wsDir(), checkCmd, 30)
+        val status = if (result.stdout.contains("RUNNING")) "RUNNING" else "DONE"
         val log = result.stdout
             .substringAfter("---LOG---", "")
             .substringBefore("---END---", "")
