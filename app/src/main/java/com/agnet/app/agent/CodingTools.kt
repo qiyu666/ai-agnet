@@ -304,12 +304,14 @@ class ShellTool(private val app: App) : AgentTool {
         "在 proot Linux 环境（用户安装的默认 rootfs）中执行 shell 命令，返回退出码、耗时与输出。" +
             "工作目录在该环境中挂载为 /root/workspace 且是默认工作目录，可运行 python3、node、git、gcc、apt/apk 等。" +
             "如果 git 不存在，可以先安装（Alpine: apk add git；Ubuntu: apt-get update && apt-get install -y git）。" +
-            "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。"
+            "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。" +
+            "长命令（apt install / pip install / 编译等耗时操作）用 background=true 后台执行，立即返回 job_id，用 check_bg 查进度。"
     override val parameters = mapOf(
         "type" to "object",
         "properties" to mapOf(
             "command" to mapOf("type" to "string", "description" to "要执行的 shell 命令"),
-            "timeout_sec" to mapOf("type" to "integer", "description" to "超时秒数，默认 120，最大 600")
+            "timeout_sec" to mapOf("type" to "integer", "description" to "超时秒数，默认 120，最大 600"),
+            "background" to mapOf("type" to "boolean", "description" to "true = 后台执行，立即返回 job_id 和日志路径，不阻塞；适合 apt/pip install 等耗时命令。完成后用 check_bg 查结果")
         ),
         "required" to listOf("command")
     )
@@ -318,6 +320,7 @@ class ShellTool(private val app: App) : AgentTool {
         val command = args.strArg("command").trim()
         if (command.isEmpty()) return "缺少 command 参数"
         val timeout = args.intArg("timeout_sec", 120).coerceIn(1, 600)
+        val background = args.boolArg("background", false)
         val active = app.settings.settings.value.activeRoot
         val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
         if (rootfs == null || !rootfs.isDirectory) {
@@ -333,11 +336,62 @@ class ShellTool(private val app: App) : AgentTool {
         if (Shell.runtime(app) == null) {
             return "内置容器运行时在当前设备不可用（需要 arm64 设备）。"
         }
+        if (background) {
+            // 后台模式：nohup + & 丢后台，输出写日志文件，立即返回 job_id
+            val jobId = "bg_" + System.currentTimeMillis().toString(36)
+            val logFile = "/root/workspace/.bg/$jobId.log"
+            val bgCommand = "mkdir -p /root/workspace/.bg && nohup sh -c '$command' > $logFile 2>&1 & echo \${!} > /root/workspace/.bg/$jobId.pid; echo \"$jobId\""
+            val result = Shell.runProot(app, rootfs, app.wsDir(), bgCommand, 10)
+            val pid = result.stdout.lineSequence().lastOrNull()?.trim().orEmpty()
+            return "后台任务已启动（job=$jobId, pid=$pid）\n" +
+                "命令: $command\n" +
+                "日志: $logFile\n" +
+                "用 check_bg(job_id=\"$jobId\") 查进度/结果。"
+        }
         val result = Shell.runProot(app, rootfs, app.wsDir(), command, timeout)
         return result.render(16000)
     }
 }
 
+class CheckBgTool(private val app: App) : AgentTool {
+    override val name = "check_bg"
+    override val description =
+        "查看后台命令的进度和结果。用 execute_shell(background=true) 启动后，用本工具查 job_id 对应的进程是否结束、读取输出日志。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "job_id" to mapOf("type" to "string", "description" to "execute_shell background 返回的 job_id"),
+            "tail" to mapOf("type" to "integer", "description" to "读取日志最后 N 行，默认 40")
+        ),
+        "required" to listOf("job_id")
+    )
+
+    override suspend fun run(args: JsonObject): String {
+        val jobId = args.strArg("job_id").trim()
+        if (jobId.isEmpty()) return "缺少 job_id 参数"
+        val tail = args.intArg("tail", 40)
+        val active = app.settings.settings.value.activeRoot
+        val rootfs = if (active.isNotBlank()) app.rootfs.rootDir(active) else null
+        if (rootfs == null || !rootfs.isDirectory) return "rootfs 不可用"
+        if (Shell.runtime(app) == null) return "容器运行时不可用"
+        val logFile = "/root/workspace/.bg/$jobId.log"
+        val pidFile = "/root/workspace/.bg/$jobId.pid"
+        // 检查进程是否还在跑 + 读日志尾部（用 sh -c 避免 Kotlin 字符串里 $ 被插值）
+        val shellCmd = "if [ -f \"$pidFile\" ]; then P=\$(cat \"$pidFile\"); if kill -0 \"$P\" 2>/dev/null; then echo RUNNING; else echo DONE; fi; else echo UNKNOWN; fi; echo ---LOG---; tail -$tail \"$logFile\" 2>/dev/null || echo '(无日志)'; echo ---END---"
+        val cmd = "sh -c '$shellCmd'"
+        val result = Shell.runProot(app, rootfs, app.wsDir(), cmd, 30)
+        val status = result.stdout.lineSequence().firstOrNull()?.trim() ?: "UNKNOWN"
+        val log = result.stdout
+            .substringAfter("---LOG---", "")
+            .substringBefore("---END---", "")
+            .trim()
+        return when (status) {
+            "RUNNING" -> "任务 $jobId 仍在运行中。最近输出:\n$log"
+            "DONE" -> "任务 $jobId 已完成。输出:\n$log"
+            else -> "任务 $jobId 状态未知。输出:\n$log"
+        }
+    }
+}
 class ListRootsTool(private val app: App) : AgentTool {
     override val name = "list_roots"
     override val description = "列出已安装的 Linux rootfs（名称、大小）以及当前默认使用的 rootfs。"
