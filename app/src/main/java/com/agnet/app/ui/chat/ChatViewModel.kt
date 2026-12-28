@@ -317,7 +317,8 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
     private suspend fun runAgentLoop() {
         val s = app.settings.settings.value
         val useTools = s.agentMode && tools.list().isNotEmpty()
-        val maxSteps = s.maxAgentSteps.coerceIn(1, 16)
+        // 无硬性步数上限：由上下文窗口（auto-compress）和用户手动停止自然兜底
+        val maxSteps = Int.MAX_VALUE
         var gotFinalAnswer = false
         val maxOut = ModelLimits.effectiveMaxOutput(s.maxOutputTokens, s.maxTokens, s.model)
         val requestSettings = s.copy(maxTokens = maxOut)
@@ -465,8 +466,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                 streamText = "",
                 streamReasoning = "",
                 liveTools = emptyList(),
-                error = if (gotFinalAnswer) null
-                else "已达到最大代理步数（$maxSteps 步），可以继续发消息让 Agent 接着做。"
+                error = null // 无步数上限，由上下文窗口自然兜底
             )
         }
     }

@@ -205,7 +205,7 @@ private fun SettingsRoot(
             SettingsRow(
                 Icons.Rounded.Psychology,
                 "Agent 模式",
-                (if (s.agentMode) "已开启" else "已关闭") + " · 最多 ${s.maxAgentSteps} 步"
+                if (s.agentMode) "已开启" else "已关闭"
             ) { onOpen("agent") }
             SettingsRow(
                 Icons.Rounded.Memory,
@@ -776,41 +776,6 @@ private fun SettingsAgentPage(app: App, s: AppSettings, onBack: () -> Unit) {
                     checked = s.agentMode,
                     onCheckedChange = { v -> app.settings.update { it.copy(agentMode = v) } }
                 )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "最大代理步数",
-                    color = p.text,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        app.settings.update {
-                            it.copy(maxAgentSteps = (it.maxAgentSteps - 1).coerceIn(1, 16))
-                        }
-                    },
-                    enabled = s.maxAgentSteps > 1
-                ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "减少")
-                }
-                Text(
-                    "${s.maxAgentSteps}",
-                    color = p.text,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                IconButton(
-                    onClick = {
-                        app.settings.update {
-                            it.copy(maxAgentSteps = (it.maxAgentSteps + 1).coerceIn(1, 16))
-                        }
-                    },
-                    enabled = s.maxAgentSteps < 16
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "增加")
-                }
             }
             OutlinedTextField(
                 value = s.searxngUrl,
