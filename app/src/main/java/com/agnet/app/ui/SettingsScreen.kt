@@ -323,6 +323,8 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
     var removeProviderOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProviderConfig?>(null) }
+    /** 重命名实时预览草稿：输入即改、清空回旧名、不动不改。 */
+    var renameLive by remember { mutableStateOf("") }
 
     SettingsPageScaffold("模型服务", onBack) {
         CardBox {
@@ -337,6 +339,7 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                     providers.forEach { cfg ->
                         ProviderRow(
                             cfg = cfg,
+                            displayName = if (renameTarget?.id == cfg.id && renameLive.isNotBlank()) renameLive else cfg.name,
                             selected = cfg.id == s.activeProviderId,
                             onSelect = {
                                 modelList = emptyList()
@@ -344,6 +347,7 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                                 app.settings.switchProvider(cfg.id)
                             },
                             onRename = {
+                                renameLive = cfg.name
                                 renameTarget = cfg
                                 renameOpen = true
                             }
@@ -696,16 +700,16 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
 
     if (renameOpen) {
         val target = renameTarget
-        var name by remember { mutableStateOf(target?.name ?: "") }
+        // 输入框直接绑定 renameLive：边输入边在列表里预览；清空则列表回旧名
         AlertDialog(
             onDismissRequest = { renameOpen = false },
             containerColor = p.card,
-            title = { Text("重命名供应商") },
+            title = { Text("重命名「${target?.name ?: ""}」") },
             text = {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("供应商名称") },
+                    value = renameLive,
+                    onValueChange = { renameLive = it },
+                    label = { Text("新名称（留空保持原名）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -714,15 +718,24 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                 TextButton(
                     onClick = {
                         renameOpen = false
-                        target?.id?.let { id -> app.settings.renameProvider(id, name) }
+                        target?.let { t ->
+                            // 不输入（空或没改动）就不改名；只有输入了不同名字才应用
+                            if (renameLive.isNotBlank() && renameLive != t.name) {
+                                app.settings.renameProvider(t.id, renameLive)
+                            }
+                            renameTarget = null
+                        }
                     },
-                    enabled = name.isNotBlank()
+                    enabled = renameLive.isNotBlank()
                 ) {
                     Text("保存")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renameOpen = false }) { Text("取消") }
+                TextButton(onClick = {
+                    renameOpen = false
+                    renameTarget = null
+                }) { Text("取消") }
             }
         )
     }
@@ -732,6 +745,7 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
 @Composable
 private fun ProviderRow(
     cfg: ProviderConfig,
+    displayName: String,
     selected: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit
@@ -757,7 +771,7 @@ private fun ProviderRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = cfg.name,
+                text = displayName,
                 fontSize = 13.sp,
                 color = if (selected) p.accent else p.text,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,

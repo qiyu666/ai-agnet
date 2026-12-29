@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,7 +107,8 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
 
     var actionTarget by remember { mutableStateOf<File?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
-    var renameText by remember { mutableStateOf("") }
+    /** 重命名实时预览草稿：输入即改、清空回旧名、不动不改。 */
+    var renameLive by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<File?>(null) }
     var newFileOpen by remember { mutableStateOf(false) }
     var newFileName by remember { mutableStateOf("") }
@@ -234,10 +236,11 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
                         items(ui.items, key = { it.file.absolutePath }) { item ->
                             FileRow(
                                 item = item,
+                                displayName = if (renameTarget == item.file && renameLive.isNotBlank()) renameLive else item.name,
                                 onClick = {
                                     if (item.isDir) vm.openDir(item.file) else vm.openFile(item.file)
                                 },
-                                onMore = { actionTarget = item.file }
+                                onLongClick = { actionTarget = item.file }
                             )
                         }
                     }
@@ -254,7 +257,7 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
             text = {
                 Column {
                     TextButton(onClick = {
-                        renameText = target.name
+                        renameLive = target.name
                         renameTarget = target
                         actionTarget = null
                     }) { Text("重命名") }
@@ -262,6 +265,20 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
                         deleteTarget = target
                         actionTarget = null
                     }) { Text("删除", color = p.danger) }
+                    TextButton(onClick = {
+                        vm.copyFile(target)
+                        actionTarget = null
+                    }) { Text("复制") }
+                    if (ui.copiedPath != null) {
+                        TextButton(onClick = {
+                            vm.paste()
+                            actionTarget = null
+                        }) { Text("粘贴到当前目录") }
+                    }
+                    TextButton(onClick = {
+                        vm.touch(target)
+                        actionTarget = null
+                    }) { Text("修改时间为现在") }
                 }
             },
             confirmButton = {
@@ -274,18 +291,23 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             containerColor = p.card,
-            title = { Text("重命名") },
+            title = { Text("重命名「${target.name}」") },
             text = {
                 OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true
+                    value = renameLive,
+                    onValueChange = { renameLive = it },
+                    label = { Text("新名称（清空保持原名）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     renameTarget = null
-                    vm.rename(target, renameText)
+                    // 清空（回到旧名）或没改 → 不重命名；输入了新名字才应用
+                    if (renameLive.isNotBlank() && renameLive != target.name) {
+                        vm.rename(target, renameLive)
+                    }
                 }) { Text("保存") }
             },
             dismissButton = {
@@ -363,16 +385,22 @@ fun FilesScreen(app: App, onBack: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(item: FileItem, onClick: () -> Unit, onMore: () -> Unit) {
+private fun FileRow(
+    item: FileItem,
+    displayName: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     val p = LocalPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(p.card)
-            .clickable(onClick = onClick)
-            .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -384,7 +412,7 @@ private fun FileRow(item: FileItem, onClick: () -> Unit, onMore: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.name,
+                displayName,
                 color = p.text,
                 fontSize = 13.5.sp,
                 maxLines = 1,
@@ -395,14 +423,6 @@ private fun FileRow(item: FileItem, onClick: () -> Unit, onMore: () -> Unit) {
                 else "${humanFileSize(item.size)} · ${fileTime(item.modified)}",
                 color = p.sub,
                 fontSize = 10.5.sp
-            )
-        }
-        IconButton(onClick = onMore, modifier = Modifier.size(34.dp)) {
-            Icon(
-                Icons.Rounded.MoreVert,
-                contentDescription = "更多",
-                tint = p.sub,
-                modifier = Modifier.size(16.dp)
             )
         }
     }

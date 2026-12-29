@@ -69,7 +69,9 @@ data class FilesUiState(
     val editorTooBig: Boolean = false,
     val editorError: String? = null,
     val message: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** 内部剪贴板：被复制的文件/目录绝对路径（粘贴到当前目录）。 */
+    val copiedPath: String? = null
 ) {
     fun titlePath(): String {
         if (root.isEmpty() || dir.isEmpty()) return "/"
@@ -266,6 +268,57 @@ class FilesViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { f.mkdirs() }
             _ui.update { it.copy(message = if (ok) "已创建 $n" else null, error = if (ok) null else "创建失败") }
+            refresh()
+        }
+    }
+
+    /** 复制（内部剪贴板）：粘贴时可放到任意目录。 */
+    fun copyFile(file: File) {
+        if (!file.exists()) {
+            _ui.update { it.copy(error = "文件不存在或已被移动") }
+            return
+        }
+        _ui.update { it.copy(copiedPath = file.absolutePath, message = "已复制 ${file.name}（在任意目录长按→粘贴）", error = null) }
+    }
+
+    /** 粘贴：把剪贴板里的文件/目录拷贝到当前目录，重名自动加序号。 */
+    fun paste() {
+        val srcPath = _ui.value.copiedPath ?: return
+        val src = File(srcPath)
+        if (!src.exists()) {
+            _ui.update { it.copy(copiedPath = null, error = "剪贴板里的文件已不存在，已清除") }
+            return
+        }
+        val dir = File(_ui.value.dir)
+        if (dir.canonicalFile == src.canonicalFile || dir.canonicalFile.path.startsWith(src.canonicalFile.path + File.separator)) {
+            _ui.update { it.copy(error = "不能粘贴到自己内部") }
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val base = src.name
+                var dest = File(dir, base)
+                var n = 1
+                val extSep = base.lastIndexOf('.')
+                val stem = if (src.isFile && extSep > 0) base.substring(0, extSep) else base
+                val ext = if (src.isFile && extSep > 0) base.substring(extSep) else ""
+                while (dest.exists()) {
+                    dest = File(dir, "$stem ($n)$ext")
+                    n++
+                }
+                if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
+                true
+            }
+            _ui.update { it.copy(message = if (ok) "已粘贴为 ${src.name}" else null, error = if (ok) null else "粘贴失败") }
+            refresh()
+        }
+    }
+
+    /** 把修改时间更新为现在（touch）。 */
+    fun touch(file: File) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { file.setLastModified(System.currentTimeMillis()) }
+            _ui.update { it.copy(message = if (ok) "已把 ${file.name} 的修改时间更新为现在" else null, error = if (ok) null else "修改失败") }
             refresh()
         }
     }
