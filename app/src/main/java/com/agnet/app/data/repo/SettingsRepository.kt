@@ -229,16 +229,20 @@ class SettingsRepository(context: Context) {
     }
 
     /** 新增一个供应商配置并设为当前生效。返回它的 id。 */
-    fun addProvider(preset: ProviderPreset): String {
+    fun addProvider(preset: ProviderPreset, customName: String = ""): String {
         var id = preset.id
         var n = 1
         while (_settings.value.providers.any { it.id == id }) {
             n++
             id = "${preset.id}-$n"
         }
+        // 名称：自定义优先；否则预设名，重号时自动加序号
+        val name = customName.trim().ifBlank {
+            if (n > 1) "${preset.name} $n" else preset.name
+        }
         val cfg = ProviderConfig(
             id = id,
-            name = if (n > 1) "${preset.name} $n" else preset.name,
+            name = name,
             presetId = preset.id,
             baseUrl = preset.baseUrl,
             apiKey = "",
@@ -258,6 +262,19 @@ class SettingsRepository(context: Context) {
             )
         }
         return id
+    }
+
+    /** 重命名某个供应商（自定义名字）。 */
+    fun renameProvider(providerId: String, name: String) {
+        val newName = name.trim()
+        if (newName.isEmpty()) return
+        update { cur ->
+            cur.copy(
+                providers = cur.providers.map { p ->
+                    if (p.id == providerId) p.copy(name = newName) else p
+                }
+            )
+        }
     }
 
     fun removeProvider(providerId: String) {

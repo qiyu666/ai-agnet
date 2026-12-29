@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
@@ -86,6 +87,7 @@ import com.agnet.app.api.ModelLimits
 import com.agnet.app.api.ProviderPreset
 import com.agnet.app.api.RemoteModel
 import com.agnet.app.data.repo.AppSettings
+import com.agnet.app.data.repo.ProviderConfig
 import com.agnet.app.ui.theme.LocalPalette
 import com.agnet.app.ui.theme.TerminalThemes
 import com.agnet.app.ui.theme.ThemePresets
@@ -319,6 +321,8 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
     }
     var addProviderOpen by remember { mutableStateOf(false) }
     var removeProviderOpen by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<ProviderConfig?>(null) }
 
     SettingsPageScaffold("模型服务", onBack) {
         CardBox {
@@ -328,37 +332,22 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
             if (providers.isEmpty()) {
                 Text("还没有配置供应商，点下面「添加供应商」开始。", color = p.sub, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                providers.forEach { cfg ->
-                    val selected = cfg.id == s.activeProviderId
-                    Surface(
-                        onClick = {
-                            modelList = emptyList()
-                            modelFetchMsg = null
-                            app.settings.switchProvider(cfg.id)
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) p.accent.copy(alpha = 0.18f) else p.monoPanel
-                    ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                            Text(
-                                text = cfg.name,
-                                fontSize = 12.5.sp,
-                                color = if (selected) p.accent else p.sub,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                            Text(
-                                text = cfg.model.ifBlank { "未设置模型" },
-                                fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = p.sub,
-                                maxLines = 1
-                            )
-                        }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    providers.forEach { cfg ->
+                        ProviderRow(
+                            cfg = cfg,
+                            selected = cfg.id == s.activeProviderId,
+                            onSelect = {
+                                modelList = emptyList()
+                                modelFetchMsg = null
+                                app.settings.switchProvider(cfg.id)
+                            },
+                            onRename = {
+                                renameTarget = cfg
+                                renameOpen = true
+                            }
+                        )
                     }
                 }
             }
@@ -639,11 +628,22 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
     }
 
     if (addProviderOpen) {
+        var addName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { addProviderOpen = false },
             containerColor = p.card,
             title = { Text("添加供应商") },
             text = {
+                Column {
+                    OutlinedTextField(
+                        value = addName,
+                        onValueChange = { addName = it },
+                        label = { Text("名称（可选，默认用预设名）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -654,7 +654,7 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
                                 addProviderOpen = false
                                 modelList = emptyList()
                                 modelFetchMsg = null
-                                app.settings.addProvider(preset)
+                                app.settings.addProvider(preset, addName)
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = p.monoPanel
@@ -693,9 +693,95 @@ private fun SettingsModelPage(app: App, s: AppSettings, onBack: () -> Unit) {
             }
         )
     }
+
+    if (renameOpen) {
+        val target = renameTarget
+        var name by remember { mutableStateOf(target?.name ?: "") }
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            containerColor = p.card,
+            title = { Text("重命名供应商") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("供应商名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        renameOpen = false
+                        target?.id?.let { id -> app.settings.renameProvider(id, name) }
+                    },
+                    enabled = name.isNotBlank()
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("取消") }
+            }
+        )
+    }
 }
 
-// ------------------------------------------------------------ 对话参数
+/** 供应商列表行：选中指示 + 名称 + 模型 + 铅笔（重命名）。 */
+@Composable
+private fun ProviderRow(
+    cfg: ProviderConfig,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onRename: () -> Unit
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) p.accent.copy(alpha = 0.14f) else p.monoPanel)
+            .clickable { onSelect() }
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // 选中指示：小圆点
+        Box(
+            Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(if (selected) p.accent else p.border)
+                .border(1.dp, if (selected) p.accent else p.sub.copy(alpha = 0.4f), CircleShape)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = cfg.name,
+                fontSize = 13.sp,
+                color = if (selected) p.accent else p.text,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
+            )
+            Text(
+                text = cfg.model.ifBlank { "未设置模型" },
+                fontSize = 10.5.sp,
+                fontFamily = FontFamily.Monospace,
+                color = p.sub,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        IconButton(onClick = onRename, modifier = Modifier.size(30.dp)) {
+            Icon(
+                Icons.Rounded.Edit,
+                contentDescription = "重命名",
+                tint = p.sub,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
 
 @Composable
 private fun SettingsChatPage(app: App, s: AppSettings, onBack: () -> Unit) {
