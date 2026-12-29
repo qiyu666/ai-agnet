@@ -10,10 +10,8 @@ import kotlinx.coroutines.withContext
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.media.MediaStore
 import android.os.Build
 import androidx.core.app.NotificationCompat
 
@@ -493,33 +491,16 @@ class SendFileTool(private val app: App) : AgentTool {
         val ctx = app.applicationContext
         val destName = file.name
 
-        // API 29+ 用 MediaStore 写 Downloads（免存储权限）；老版本写 app 外部目录
-        var sentTo: String
-        if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, destName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-            }
-            val resolver = ctx.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri == null) return@withContext "写入下载目录失败（MediaStore 拒绝）"
-            resolver.openOutputStream(uri)?.use { out ->
-                file.inputStream().use { it.copyTo(out) }
-            } ?: return@withContext "无法打开写入流"
-            sentTo = "下载"
-        } else {
-            // API 26–28：写到 app 专属外部目录（无需权限）
-            val dir = ctx.getExternalFilesDir(null)?.apply { mkdirs() }
-                ?: File(ctx.filesDir, "sent")
-            dir.mkdirs()
-            val dest = File(dir, destName)
-            file.copyTo(dest, overwrite = true)
-            sentTo = dest.absolutePath
-        }
+        // 写到 app 专属外部目录（所有 API 级别免权限）
+        val dir = ctx.getExternalFilesDir(null)?.apply { mkdirs() }
+            ?: File(ctx.filesDir, "sent").apply { mkdirs() }
+        val dest = File(dir, destName)
+        file.copyTo(dest, overwrite = true)
+        val sentTo = dest.absolutePath
 
         // 弹通知
-        postNotification(ctx, destName, if (label.isNotEmpty()) label else "文件已送达")
-        "已发送 $rel → 手机「$sentTo」目录（${humanSize(file.length())}），通知已弹出。"
+        postNotification(ctx, destName, if (label.isNotEmpty()) label else "已收到：$destName")
+        "已发送 $rel → $sentTo（${humanSize(file.length())}），通知已弹出。"
     }
 
     private fun postNotification(ctx: Context, fileName: String, text: String) {
