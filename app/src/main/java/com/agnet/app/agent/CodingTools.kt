@@ -313,20 +313,24 @@ class ShellTool(private val app: App) : AgentTool {
             "如果 git 不存在，可以先安装（Alpine: apk add git；Ubuntu: apt-get update && apt-get install -y git）。" +
             "使用前用户需要在 App 的「工作区」页面下载安装 rootfs。" +
             "长命令（apt install / pip install / 编译等耗时操作）用 background=true 后台执行，立即返回 job_id；" +
-            "需要等它完成后继续后续步骤时，调用 wait_bg(job_id) 阻塞等待（结束后自动继续），或随时用 check_bg 查进度。"
+            "需要等它完成后继续后续步骤时，调用 wait_bg(job_id) 阻塞等待（结束后自动继续），或随时用 check_bg 查进度。" +
+            "用 commands 数组可一次顺序执行多条独立命令（每条独立返回结果，适合批量操作）。"
     override val parameters = mapOf(
         "type" to "object",
         "properties" to mapOf(
-            "command" to mapOf("type" to "string", "description" to "要执行的 shell 命令"),
+            "command" to mapOf("type" to "string", "description" to "要执行的单条 shell 命令"),
+            "commands" to mapOf(
+                "type" to "array",
+                "items" to mapOf("type" to "string"),
+                "description" to "要顺序执行的多条 shell 命令（与 command 二选一；全部执行后合并返回）"
+            ),
             "timeout_sec" to mapOf("type" to "integer", "description" to "超时秒数，默认 120，最大 600"),
             "background" to mapOf("type" to "boolean", "description" to "true = 后台执行，立即返回 job_id 和日志路径，不阻塞；适合 apt/pip install 等耗时命令。完成后用 check_bg 查结果")
         ),
-        "required" to listOf("command")
+        "required" to emptyList<String>()
     )
 
     override suspend fun run(args: JsonObject): String {
-        val command = args.strArg("command").trim()
-        if (command.isEmpty()) return "缺少 command 参数"
         val timeout = args.intArg("timeout_sec", 120).coerceIn(1, 600)
         val background = args.boolArg("background", false)
         val active = app.settings.settings.value.activeRoot
@@ -344,6 +348,24 @@ class ShellTool(private val app: App) : AgentTool {
         if (Shell.runtime(app) == null) {
             return "内置容器运行时在当前设备不可用（需要 arm64 设备）。"
         }
+
+        // 多命令模式：顺序执行，合并结果
+        val cmdsEl = args.get("commands")
+        if (cmdsEl != null && cmdsEl.isJsonArray) {
+            val arr = cmdsEl.asJsonArray
+            val cmds = (0 until arr.size()).map { arr.get(it).asString }.filter { it.isNotBlank() }
+            if (cmds.isEmpty()) return "commands 数组为空"
+            val sb = StringBuilder()
+            for ((i, cmd) in cmds.withIndex()) {
+                sb.append("━━━ [${i + 1}/${cmds.size}] $cmd\n")
+                val r = Shell.runProot(app, rootfs, app.wsDir(), cmd, timeout)
+                sb.append(r.render(8000)).append("\n")
+            }
+            return sb.toString().trim()
+        }
+
+        val command = args.strArg("command").trim()
+        if (command.isEmpty()) return "缺少 command 或 commands 参数"
         if (background) {
             // 后台模式：子 shell 包裹命令，输出写日志，立即返回 job_id + pid
             val jobId = "bg_" + System.currentTimeMillis().toString(36)

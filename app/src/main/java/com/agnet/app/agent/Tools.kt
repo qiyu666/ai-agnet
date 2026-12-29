@@ -3,6 +3,8 @@ package com.agnet.app.agent
 import com.agnet.app.App
 import com.agnet.app.api.ApiFn
 import com.agnet.app.api.ApiTool
+import com.agnet.app.api.McpClient
+import com.agnet.app.api.McpRemoteTool
 import com.agnet.app.data.repo.SettingsRepository
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -56,17 +58,47 @@ class ToolRegistry(private val app: App) {
         DeleteMemoryTool(app)
     )
 
-    fun list(): List<ApiTool> = all.map {
+    // MCP 动态工具（懒加载）
+    private val mcpClient = McpClient()
+    private var mcpTools: List<AgentTool> = emptyList()
+    private var mcpLoaded = false
+
+    private fun loadMcpTools() {
+        if (mcpLoaded) return
+        mcpLoaded = true
+        val servers = app.settings.settings.value.mcpServers.filter { it.enabled }
+        if (servers.isEmpty()) return
+        val out = mutableListOf<AgentTool>()
+        for (srv in servers) {
+            val cfg = McpClient.ServerConfig(srv.name.ifBlank { "mcp" }, srv.url, srv.apiKey)
+            try {
+                val remote = mcpClient.listTools(cfg)
+                for (rt in remote) {
+                    out.add(McpRemoteTool(mcpClient, rt))
+                }
+            } catch (e: Exception) {
+                // 连接失败时跳过该服务器
+            }
+        }
+        mcpTools = out
+    }
+
+    private fun allTools(): List<AgentTool> {
+        loadMcpTools()
+        return all + mcpTools
+    }
+
+    fun list(): List<ApiTool> = allTools().map {
         ApiTool(
             type = "function",
             function = ApiFn(name = it.name, description = it.description, parameters = it.parameters)
         )
     }
 
-    fun has(name: String): Boolean = all.any { it.name == name }
+    fun has(name: String): Boolean = allTools().any { it.name == name }
 
     suspend fun execute(name: String, argsJson: String): String {
-        val tool = all.firstOrNull { it.name == name }
+        val tool = allTools().firstOrNull { it.name == name }
             ?: return "工具不存在：$name"
         val args = runCatching {
             JsonParser.parseString(argsJson.ifBlank { "{}" }).asJsonObject

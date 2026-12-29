@@ -60,7 +60,9 @@ data class AppSettings(
     /** 已配置的多个 AI 供应商。 */
     val providers: List<ProviderConfig> = emptyList(),
     /** 当前生效的供应商 id。 */
-    val activeProviderId: String = ""
+    val activeProviderId: String = "",
+    /** 已配置的 MCP 服务器列表。 */
+    val mcpServers: List<McpServerConfig> = emptyList()
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 
