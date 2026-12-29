@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
@@ -83,6 +84,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,20 +155,40 @@ fun ChatScreen(
     var renameText by remember { mutableStateOf("") }
     var optionMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var modelMenuOpen by remember { mutableStateOf(false) }
-    /** 进入对话页时是否已做过首次定位（滚到最新消息）。 */
-    var entered by remember { mutableStateOf(false) }
+    /** 进入对话后是否已自动滚到最新一次（避免重复）。 */
+    var hasAutoScrolled by remember { mutableStateOf(false) }
 
+    /** 是否贴近列表底部（用于决定是否显示「↓」按钮）。 */
+    val isAtBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            if (info.totalItemsCount == 0) return@derivedStateOf true
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            last.index >= info.totalItemsCount - 2
+        }
+    }
+
+    // 进入对话：等消息加载且 LazyColumn 测量完成后，滚到最新消息（底部）
+    LaunchedEffect(ui.messages.size) {
+        if (hasAutoScrolled) return@LaunchedEffect
+        if (ui.messages.isEmpty()) return@LaunchedEffect
+        // 等 3 帧让 LazyColumn 完成首次测量，scrollToItem 才可靠
+        repeat(3) { withFrameNanos { } }
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 1) {
+            listState.scrollToItem(total - 1)
+        }
+        hasAutoScrolled = true
+    }
+
+    // 新消息 / 流式追加时自动跟随到底
     LaunchedEffect(ui.messages.size, ui.isStreaming, ui.streamText.length, ui.streamReasoning.length) {
-        if (listState.layoutInfo.totalItemsCount == 0) return@LaunchedEffect
+        if (ui.messages.isEmpty()) return@LaunchedEffect
         withFrameNanos { }
         val total = listState.layoutInfo.totalItemsCount
         if (total == 0) return@LaunchedEffect
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (!entered) {
-            // 进入对话：直接定位到最新消息（底部）
-            entered = true
-            listState.scrollToItem(total - 1)
-        } else if (lastVisible >= total - 3 || ui.isStreaming) {
+        if (lastVisible >= total - 3 || ui.isStreaming) {
             listState.scrollToItem(total - 1)
         }
     }
@@ -365,6 +387,7 @@ fun ChatScreen(
             )
         }
     ) { padding ->
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -412,6 +435,32 @@ fun ChatScreen(
                     ErrorBanner(err, onDismiss = vm::clearError)
                 }
             }
+        }
+        // 「↓」跳最新：不在底部时显示，点一下滚到最新消息
+        if (!isAtBottom && ui.messages.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 14.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(p.card)
+                    .border(1.dp, p.border, CircleShape)
+                    .clickable {
+                        scope.launch {
+                            listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.ArrowDownward,
+                    contentDescription = "到最新",
+                    tint = p.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         }
     }
 
