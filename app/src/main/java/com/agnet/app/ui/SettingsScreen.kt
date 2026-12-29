@@ -1130,36 +1130,122 @@ private fun ParamSlider(
 
 // ------------------------------------------------------------ MCP 服务器设置
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsMcpPage(app: App, s: AppSettings, onBack: () -> Unit) {
     val p = LocalPalette.current
-    Scaffold(
-        containerColor = p.bg,
-        topBar = {
-            CenterAlignedTopAppBar(
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = p.bg,
-                    titleContentColor = p.text,
-                    navigationIconContentColor = p.text
-                ),
-                title = { Text("MCP 服务器", color = p.text, fontSize = 15.sp) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回", tint = p.text)
-                    }
+    SettingsPageScaffold("MCP 服务器", onBack) {
+        Text(
+            "配置 MCP (Model Context Protocol) 服务器。AI 会自动使用服务器提供的工具。",
+            color = p.sub,
+            fontSize = 11.5.sp
+        )
+
+        // 已配置的服务器列表
+        s.mcpServers.forEach { srv ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.card)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (srv.enabled) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                    contentDescription = null,
+                    tint = if (srv.enabled) p.accent else p.sub,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(srv.name.ifBlank { srv.url }, color = p.text, fontSize = 13.sp)
+                    Text(srv.url, color = p.sub, fontSize = 10.5.sp)
                 }
-            )
+                IconButton(
+                    onClick = {
+                        app.settings.update {
+                            it.copy(mcpServers = it.mcpServers.map { x ->
+                                if (x.id == srv.id) x.copy(enabled = !x.enabled) else x
+                            })
+                        }
+                    }
+                ) {
+                    Icon(
+                        if (srv.enabled) Icons.Rounded.Check else Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = if (srv.enabled) p.good else p.sub,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        app.settings.update {
+                            it.copy(mcpServers = it.mcpServers.filter { x -> x.id != srv.id })
+                        }
+                    }
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(16.dp))
+                }
+            }
         }
-    ) { pad ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+
+        // 添加新服务器
+        Text("添加 MCP 服务器", color = p.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        val newId = remember { java.util.UUID.randomUUID().toString() }
+        var newName by remember { mutableStateOf("") }
+        var newUrl by remember { mutableStateOf("") }
+        var newKey by remember { mutableStateOf("") }
+
+        OutlinedTextField(
+            value = newName,
+            onValueChange = { newName = it },
+            label = { Text("名称（如：我的服务器）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = newUrl,
+            onValueChange = { newUrl = it },
+            label = { Text("URL（如 http://192.168.1.100:3000/mcp）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = newKey,
+            onValueChange = { newKey = it },
+            label = { Text("API Key / Bearer Token（可选）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                if (newUrl.isBlank()) return@Button
+                app.settings.update {
+                    it.copy(mcpServers = it.mcpServers + com.agnet.app.data.repo.McpServerConfig(
+                        id = newId,
+                        name = newName.ifBlank { newUrl },
+                        url = newUrl.trim(),
+                        apiKey = newKey.trim()
+                    ))
+                }
+                newName = ""; newUrl = ""; newKey = ""
+            },
+            enabled = newUrl.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
         ) {
+            Text("添加")
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
             Text(
                 "配置 MCP (Model Context Protocol) 服务器。AI 会自动使用服务器提供的工具。",
                 color = p.sub,
