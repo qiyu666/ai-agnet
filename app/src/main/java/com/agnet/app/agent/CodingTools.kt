@@ -7,6 +7,15 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.MediaStore
+import android.os.Build
+import androidx.core.app.NotificationCompat
 
 // ------------------------------------------------------------ helpers
 
@@ -451,6 +460,90 @@ class WaitBgTool(private val app: App) : AgentTool {
         } else {
             "任务 $jobId 已结束，最后输出:\n$log"
         }
+    }
+}
+
+/**
+ * 把 workspace 里的文件发到手机「下载」目录（MediaStore，API 29+ 免权限），
+ * 并弹一条系统通知告诉用户。AI 构建完 APK / 图片 / 文档后调它交付给用户。
+ */
+class SendFileTool(private val app: App) : AgentTool {
+    override val name = "send_file"
+    override val description =
+        "把 workspace 里的文件（如构建出的 .apk、图片、文档等）发到手机「下载」目录，" +
+            "并弹系统通知提醒用户。文件路径用 workspace 相对路径（如 apk/app-release.apk）。"
+    override val parameters = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "path" to mapOf("type" to "string", "description" to "workspace 相对路径，如 apk/app-release.apk"),
+            "label" to mapOf("type" to "string", "description" to "通知里显示的简短说明（可选）")
+        ),
+        "required" to listOf("path")
+    )
+
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        val rel = args.strArg("path").trim()
+        if (rel.isEmpty()) return@withContext "缺少 path 参数"
+        val label = args.strArg("label", "").trim()
+        val file = try { app.resolveWs(rel) } catch (e: Exception) {
+            return@withContext "路径无效：${e.message}"
+        }
+        if (!file.isFile) return@withContext "文件不存在：$rel"
+
+        val ctx = app.applicationContext
+        val destName = file.name
+
+        // API 29+ 用 MediaStore 写 Downloads（免存储权限）；老版本写 app 外部目录
+        var sentTo: String
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, destName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            }
+            val resolver = ctx.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) return@withContext "写入下载目录失败（MediaStore 拒绝）"
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { it.copyTo(out) }
+            } ?: return@withContext "无法打开写入流"
+            sentTo = "下载"
+        } else {
+            // API 26–28：写到 app 专属外部目录（无需权限）
+            val dir = ctx.getExternalFilesDir(null)?.apply { mkdirs() }
+                ?: File(ctx.filesDir, "sent")
+            dir.mkdirs()
+            val dest = File(dir, destName)
+            file.copyTo(dest, overwrite = true)
+            sentTo = dest.absolutePath
+        }
+
+        // 弹通知
+        postNotification(ctx, destName, if (label.isNotEmpty()) label else "文件已送达")
+        "已发送 $rel → 手机「$sentTo」目录（${humanSize(file.length())}），通知已弹出。"
+    }
+
+    private fun postNotification(ctx: Context, fileName: String, text: String) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "agnet_sent"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(channelId, "Agentic 文件送达", NotificationManager.IMPORTANCE_HIGH)
+            nm.createNotificationChannel(ch)
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, 0,
+            Intent(ctx, com.agnet.app.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(android.R.drawable.ic_menu_save)
+            .setContentTitle("Agentic：$fileName")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        runCatching { nm.notify(fileName.hashCode(), n) }
     }
 }
 class ListRootsTool(private val app: App) : AgentTool {

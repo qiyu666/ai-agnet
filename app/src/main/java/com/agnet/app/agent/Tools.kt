@@ -48,6 +48,7 @@ class ToolRegistry(private val app: App) {
         ShellTool(app),
         CheckBgTool(app),
         WaitBgTool(app),
+        SendFileTool(app),
         ListRootsTool(app),
         // 长期记忆
         SaveMemoryTool(app),

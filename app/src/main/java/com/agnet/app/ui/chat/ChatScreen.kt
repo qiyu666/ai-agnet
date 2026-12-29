@@ -153,6 +153,8 @@ fun ChatScreen(
     var renameText by remember { mutableStateOf("") }
     var optionMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var modelMenuOpen by remember { mutableStateOf(false) }
+    /** 进入对话页时是否已做过首次定位（滚到最新消息）。 */
+    var entered by remember { mutableStateOf(false) }
 
     LaunchedEffect(ui.messages.size, ui.isStreaming, ui.streamText.length, ui.streamReasoning.length) {
         if (listState.layoutInfo.totalItemsCount == 0) return@LaunchedEffect
@@ -160,7 +162,11 @@ fun ChatScreen(
         val total = listState.layoutInfo.totalItemsCount
         if (total == 0) return@LaunchedEffect
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (lastVisible >= total - 3 || ui.isStreaming) {
+        if (!entered) {
+            // 进入对话：直接定位到最新消息（底部）
+            entered = true
+            listState.scrollToItem(total - 1)
+        } else if (lastVisible >= total - 3 || ui.isStreaming) {
             listState.scrollToItem(total - 1)
         }
     }
