@@ -24,6 +24,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 把工作目录暴露给系统文件管理器（SAF）：浏览/所有文件里出现 "Agentic 工作区" -->
+        <provider
+            android:name=".files.WorkspaceDocumentsProvider"
+            android:authorities="com.agnet.app.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:label="Agentic 工作区">
+            <intent-filter>
+                <action android:name="android.intent.action.document_root" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.documentfile.provider"
+                android:value="true" />
+        </provider>
     </application>
 
 </manifest>
