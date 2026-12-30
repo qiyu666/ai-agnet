@@ -43,6 +43,9 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     private fun ctx(): Context =
         context ?: throw FileNotFoundException("provider not attached")
 
+    /** 读取设置用：未 attach 时返回 null，绝不抛。 */
+    private fun ctxOrNull(): Context? = context
+
     /**
      * 工作区根目录。任何意外（App 还没初始化完、路径不可用）都兜底到 app 私有目录，
      * 保证 provider 的方法调用绝不会把 App 进程打死。
@@ -132,6 +135,13 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     // ============================================================ roots
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
+        // 只有用户在设置里开启"通过安卓文件管理器查看工作目录"才显示 root；
+        // 默认关闭 → 返回空，系统文件管理器不会索引它，任何读取异常也不会打崩 App。
+        val enabled = runCatching {
+            (ctxOrNull()?.applicationContext as? App)?.settings?.settings?.value?.exposeWorkspaceInFileManager
+                ?: false
+        }.getOrDefault(false)
+        if (!enabled) return MatrixCursor(ROOT_COLS, 0)
         return runCatching {
             val cursor = MatrixCursor(ROOT_COLS, 1)
             val flags = DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD or
@@ -143,7 +153,9 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     }
 
     // 现代框架（API 24+）的根管理方法；stub 里没有同名 Uri 版，不带 override
-    fun createRoot(uri: Uri): Uri = throw UnsupportedOperationException()
+    // 注意：返回 null（"不支持创建根"）而不是抛 UnsupportedOperationException ——
+    // 系统文件管理器启动时会探测各 provider 的 root，裸抛未捕获异常会直接打崩 App 进程。
+    fun createRoot(uri: Uri): Uri? = null
     fun deleteRoot(uri: Uri) = Unit
     fun ejectRoot(uri: Uri) = Unit
     fun isRootEjectable(uri: Uri) = false

@@ -1,5 +1,10 @@
 package com.agnet.app.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Info
@@ -80,6 +86,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agnet.app.App
@@ -170,6 +177,7 @@ private fun SettingsRoot(
     onOpen: (String) -> Unit
 ) {
     val p = LocalPalette.current
+    val ctx = LocalContext.current
     val themeName = THEMES.firstOrNull { it.first == s.theme }?.second ?: "跟随系统"
     val activeName = s.activeConfig?.name ?: "未配置"
     Scaffold(
@@ -232,6 +240,22 @@ private fun SettingsRoot(
                 "主题与终端配色",
                 "$themeName · ${ThemePresets.byId(s.accent).name} · ${TerminalThemes.byId(s.terminalTheme).name}"
             ) { onOpen("appearance") }
+
+            SettingsGroupLabel("文件与工作区")
+            SettingsSwitchRow(
+                Icons.Rounded.Folder,
+                "通过安卓文件管理器查看工作目录",
+                if (s.exposeWorkspaceInFileManager) {
+                    "已开启 · 系统文件管理器里可浏览 / 复制 Agentic 工作区"
+                } else {
+                    "开启后可在系统文件管理器浏览、复制工作区文件；开启时会自动跳转到'所有文件访问'权限页"
+                },
+                checked = s.exposeWorkspaceInFileManager,
+                onCheckedChange = { v ->
+                    app.settings.update { it.copy(exposeWorkspaceInFileManager = v) }
+                    if (v) openAllFilesAccess(ctx)
+                }
+            )
 
             SettingsGroupLabel("数据与信息")
             SettingsRow(Icons.Rounded.Storage, "备份与重置", "导出 / 导入备份、清空对话、恢复默认") {
@@ -299,6 +323,72 @@ private fun SettingsRow(
             tint = p.sub.copy(alpha = 0.6f),
             modifier = Modifier.size(18.dp)
         )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val p = LocalPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.card)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(p.soft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(1.dp))
+            Text(
+                subtitle,
+                color = p.sub,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/** 跳转到系统"所有文件访问"权限页（授予 MANAGE_EXTERNAL_STORAGE）。 */
+fun openAllFilesAccess(ctx: Context) {
+    runCatching {
+        val pkg = ctx.packageName
+        val intent = if (Build.VERSION.SDK_INT >= 30) {
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$pkg"))
+        } else {
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        }
+        ctx.startActivity(intent)
+    }.onFailure {
+        // 兜底：打不开专门页就进应用详情页
+        runCatching {
+            ctx.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${ctx.packageName}")
+                )
+            )
+        }
     }
 }
 

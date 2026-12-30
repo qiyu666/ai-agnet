@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- "所有文件访问"权限：设置里开启"文件管理器查看工作区"时跳到系统权限页授予 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
         android:name=".App"
@@ -25,9 +27,9 @@
             </intent-filter>
         </activity>
 
-        <!-- 暂注销 SAF provider：注册后 App 启动即崩（v25.6/v25.7 复现）。
-             类文件保留但不注册 = 完全惰性，零风险。拿到崩溃堆栈修好后再恢复。 -->
-        <!--
+        <!-- 把工作区暴露给系统文件管理器（SAF）。
+             闪退真凶已修：createRoot 改返回 null（不再裸抛 UnsupportedOperationException），
+             且 queryRoots 默认返回空（root 仅在设置里开启后才显示），启动期系统探测不会触发任何危险路径。 -->
         <provider
             android:name=".files.WorkspaceDocumentsProvider"
             android:authorities="com.agnet.app.documents"

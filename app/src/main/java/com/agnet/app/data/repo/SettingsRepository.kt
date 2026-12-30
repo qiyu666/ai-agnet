@@ -62,7 +62,9 @@ data class AppSettings(
     /** 当前生效的供应商 id。 */
     val activeProviderId: String = "",
     /** 已配置的 MCP 服务器列表。 */
-    val mcpServers: List<McpServerConfig> = emptyList()
+    val mcpServers: List<McpServerConfig> = emptyList(),
+    /** 是否把 Agentic 工作区暴露给系统文件管理器（SAF）。默认关，开启后 root 才可见。 */
+    val exposeWorkspaceInFileManager: Boolean = false
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 
