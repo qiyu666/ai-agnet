@@ -4,37 +4,50 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsProvider
 import com.agnet.app.App
 import java.io.File
+import java.io.FileNotFoundException
 
 /**
- * 把 Agentic 的工作目录（[App.workDir]）通过 SAF（Storage Access Framework）暴露出去，
- * 系统文件管理器的「浏览 / 所有文件」里会多出一个 "Agentic 工作区" 根，
- * 可以直接查看、打开、复制工作区文件（也能新建/重命名/删除）。
+ * 把 Agentic 的工作目录（[App.workDir]）通过 SAF 暴露给系统文件管理器：
+ * 「浏览 / 所有文件」里会出现 "Agentic 工作区" 根，可直接查看/打开/复制工作区文件。
  *
- * docId 规则：相对工作区根的路径（"/" 分隔）；"" = 根目录。
+ * 兼容性说明：
+ * 编译期的平台 stub 是旧版 DocumentsProvider（String 版抽象方法、缺部分常量），
+ * 真机是现代框架（Uri 版方法）。因此：
+ * - String 版抽象方法用 `override` 实现（满足 stub 编译），内部委托到核心逻辑；
+ * - Uri 版方法按现代签名定义（不带 override，stub 里没有它们），真机框架直接调用；
+ * - 游标列名/根标志全部用字面量，不引用 stub 缺失的常量。
+ *
+ * docId 规则：相对工作区根的路径（'/' 分隔）；"" = 根目录。
  */
 class WorkspaceDocumentsProvider : DocumentsProvider() {
+
+    override fun onCreate(): Boolean = true
 
     companion object {
         const val AUTHORITY = "com.agnet.app.documents"
         private const val ROOT_ID = "agnet-ws"
         private const val TITLE = "Agentic 工作区"
         private const val DIR_MIME = "vnd.android.document/directory"
-        private val ROOT_FLAGS = DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD or
-            DocumentsContract.Root.FLAG_SUPPORTS_CREATE or
-            DocumentsContract.Root.FLAG_SUPPORTS_RECENTS
+
+        // 列名字面量（跨 API 稳定；stub 缺部分常量）
+        private val ROOT_COLS = arrayOf("rootId", "documentUri", "title", "flags", "icon", "available")
+        private val DOC_COLS = arrayOf("documentId", "mime_type", "display_name", "last_modified")
     }
 
-    private fun wsRoot(ctx: Context): File =
-        (ctx.applicationContext as App).workDir().canonicalFile
+    private fun ctx(): Context = context ?: throw IllegalStateException("provider not attached")
+
+    private fun wsRoot(): File =
+        (ctx().applicationContext as App).workDir().canonicalFile
 
     /** docId → 工作区内真实文件；拒绝任何越界（..、符号链接逃出）。 */
-    private fun fileForDocId(ctx: Context, docId: String): File {
-        val root = wsRoot(ctx)
+    private fun fileForDocId(docId: String): File {
+        val root = wsRoot()
         var rel = docId.replace('\\', '/').trim { it == '/' }
         if (rel.isEmpty() || rel == ".") rel = ""
         if (rel.isNotEmpty()) {
@@ -51,17 +64,16 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         return f
     }
 
-    /** 工作区内文件 → docId。 */
     private fun docIdForFile(root: File, f: File): String {
         val rel = root.relativeTo(f)?.path ?: "."
         return if (rel == "." || rel.isEmpty()) "" else rel.replace(File.separatorChar, '/')
     }
 
-    private fun buildDoc(ctx: Context, docId: String): Uri =
-        DocumentsContract.buildDocumentUriUsingPath(AUTHORITY, docId)
+    private fun buildDoc(docId: String): Uri =
+        DocumentsContract.buildDocumentUri(AUTHORITY, docId)
 
-    private fun uriOf(ctx: Context, parent: File, child: File): Uri =
-        buildDoc(ctx, docIdForFile(parent, child))
+    private fun uriOf(parent: File, child: File): Uri =
+        buildDoc(docIdForFile(parent, child))
 
     private fun mimeOf(f: File): String {
         if (f.isDirectory) return DIR_MIME
@@ -78,132 +90,125 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
             "mp3" -> "audio/mpeg"
             "wav" -> "audio/wav"
             "ogg" -> "audio/ogg"
-            "txt", "md", "log", "json", "xml", "yaml", "yml", "toml", "ini" -> "text/plain"
+            "txt", "md", "log", "json", "xml", "yaml", "yml", "toml", "ini", "csv" -> "text/plain"
             "kt", "java", "py", "c", "cc", "cpp", "h", "hpp", "rs", "go", "js", "ts", "sh", "bat", "rb", "lua", "swift" -> "text/x-src"
             "html", "htm" -> "text/html"
             "css" -> "text/css"
-            "csv" -> "text/csv"
             "pdf" -> "application/pdf"
             "zip" -> "application/zip"
             "tar" -> "application/x-tar"
             "gz" -> "application/gzip"
-            "7z", "rar" -> "application/x-compressed"
-            "bin", "so", "o", "a" -> "application/octet-stream"
+            "bin", "so", "o", "a", "7z", "rar" -> "application/octet-stream"
             else -> "application/octet-stream"
         }
     }
 
-    // ------------------------------------------------------------ roots
+    // ============================================================ roots
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
-        val cols = projection ?: arrayOf(
-            DocumentsContract.Root.COLUMN_ROOT_ID,
-            DocumentsContract.Root.COLUMN_DOCUMENT_URI,
-            DocumentsContract.Root.COLUMN_TITLE,
-            DocumentsContract.Root.COLUMN_FLAGS,
-            DocumentsContract.Root.COLUMN_ICON,
-            DocumentsContract.Root.COLUMN_AVAILABLE
-        )
-        val cursor = MatrixCursor(cols, 1)
-        val values = mapOf(
-            DocumentsContract.Root.COLUMN_ROOT_ID to ROOT_ID,
-            DocumentsContract.Root.COLUMN_DOCUMENT_URI to buildDoc(context, ""),
-            DocumentsContract.Root.COLUMN_TITLE to TITLE,
-            DocumentsContract.Root.COLUMN_FLAGS to ROOT_FLAGS,
-            DocumentsContract.Root.COLUMN_ICON to android.R.drawable.ic_menu_save,
-            DocumentsContract.Root.COLUMN_AVAILABLE to true
-        )
-        cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
+        val cursor = MatrixCursor(ROOT_COLS, 1)
+        val flags = DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD or
+            DocumentsContract.Root.FLAG_SUPPORTS_CREATE or
+            DocumentsContract.Root.FLAG_SUPPORTS_RECENTS
+        cursor.addRow(arrayOf<Any>(ROOT_ID, buildDoc(""), TITLE, flags, 0, true))
         return cursor
     }
 
-    override fun createRoot(uri: Uri): Uri = throw UnsupportedOperationException()
-    override fun deleteRoot(uri: Uri) = Unit
-    override fun ejectRoot(uri: Uri) = Unit
-    override fun isRootEjectable(uri: Uri) = false
-    override fun isRootAllowingExternalStorage(uri: Uri) = false
-    override fun documentUriToResourceName(uri: Uri): String {
+    // 现代框架（API 24+）的根管理方法；stub 里没有同名 Uri 版，不带 override
+    fun createRoot(uri: Uri): Uri = throw UnsupportedOperationException()
+    fun deleteRoot(uri: Uri) = Unit
+    fun ejectRoot(uri: Uri) = Unit
+    fun isRootEjectable(uri: Uri) = false
+    fun isRootAllowingExternalStorage(uri: Uri) = false
+    fun documentUriToResourceName(uri: Uri): String {
         val id = DocumentsContract.getDocumentId(uri)
         return if (id.isEmpty()) "root" else "ws-$id"
     }
 
-    override fun isChildUri(parentUri: Uri, descendantUri: Uri): Boolean {
+    fun isChildUri(parentUri: Uri, descendantUri: Uri): Boolean {
         val p = DocumentsContract.getDocumentId(parentUri)
         val d = DocumentsContract.getDocumentId(descendantUri)
         if (p.isEmpty()) return true
         return d.startsWith("$p/")
     }
 
-    // ------------------------------------------------------------ documents
+    // ============================================================ 核心逻辑
 
-    override fun openDocument(uri: Uri, mode: String): ParcelFileDescriptor {
-        val f = fileForDocId(context, DocumentsContract.getDocumentId(uri))
+    private fun openFileFor(docId: String, mode: String): ParcelFileDescriptor {
+        val f = fileForDocId(docId)
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode))
     }
 
-    override fun queryDocument(uri: Uri, projection: Array<out String>?): Cursor {
-        val id = DocumentsContract.getDocumentId(uri)
-        val f = fileForDocId(context, id)
-        if (!f.exists()) throw java.io.FileNotFoundException(id)
-        val cols = projection ?: arrayOf(
-            DocumentsContract.Document._ID,
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+    private fun singleDocCursor(docId: String, projection: Array<out String>?): Cursor {
+        val f = fileForDocId(docId)
+        if (!f.exists()) throw FileNotFoundException(docId)
+        val cols = projection ?: DOC_COLS
+        val values = mapOf(
+            "documentId" to docId,
+            "mime_type" to mimeOf(f),
+            "display_name" to f.name,
+            "last_modified" to f.lastModified()
         )
         val cursor = MatrixCursor(cols, 1)
-        val values = mapOf(
-            DocumentsContract.Document._ID to uri.toString(),
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID to id,
-            DocumentsContract.Document.COLUMN_MIME_TYPE to mimeOf(f),
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME to (if (f.isDirectory) TITLE else f.name)
-        )
         cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
         return cursor
     }
 
-    override fun queryDocuments(
-        uri: Uri,
-        projection: Array<out String>?,
-        selection: String?,
-        selectionArgs: Array<out String>?
-    ): Cursor {
-        val ctx = context
-        val dir = fileForDocId(ctx, DocumentsContract.getDocumentId(uri))
-        if (!dir.isDirectory) throw java.io.FileNotFoundException(dir.path)
-        val cols = projection ?: arrayOf(
-            DocumentsContract.Document._ID,
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
-        )
+    private fun childrenCursor(parentDocId: String, projection: Array<out String>?, selection: String?): Cursor {
+        val dir = fileForDocId(parentDocId)
+        if (!dir.isDirectory) throw FileNotFoundException(dir.path)
+        val cols = projection ?: DOC_COLS
         val cursor = MatrixCursor(cols, 0)
         val children = dir.listFiles()?.sortedWith(
             compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
         ) ?: emptyList()
         for (c in children) {
-            val docId = docIdForFile(dir, c)
-            val childUri = buildDoc(ctx, docId)
             val values = mapOf(
-                DocumentsContract.Document._ID to childUri.toString(),
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID to docId,
-                DocumentsContract.Document.COLUMN_MIME_TYPE to mimeOf(c),
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME to c.name,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED to c.lastModified()
+                "documentId" to docIdForFile(dir, c),
+                "mime_type" to mimeOf(c),
+                "display_name" to c.name,
+                "last_modified" to c.lastModified()
             )
             cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
         }
         return cursor
     }
 
-    override fun createDocument(
-        parentUri: Uri,
-        mimeType: String,
-        displayName: String
-    ): Uri? {
-        val ctx = context
-        val dir = fileForDocId(ctx, DocumentsContract.getDocumentId(parentUri))
+    // ============================================================ stub 要求的 String 版抽象方法
+
+    override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
+        return openFileFor(documentId, mode)
+    }
+
+    override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
+        return singleDocCursor(documentId, projection)
+    }
+
+    override fun queryChildDocuments(
+        parentDocumentId: String,
+        projection: Array<out String>?,
+        selection: String?
+    ): Cursor {
+        return childrenCursor(parentDocumentId, projection, selection)
+    }
+
+    // ============================================================ 现代框架的 Uri 版方法
+
+    fun openDocument(uri: Uri, mode: String): ParcelFileDescriptor =
+        openFileFor(DocumentsContract.getDocumentId(uri), mode)
+
+    fun queryDocument(uri: Uri, projection: Array<out String>?): Cursor =
+        singleDocCursor(DocumentsContract.getDocumentId(uri), projection)
+
+    fun queryDocuments(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?
+    ): Cursor = childrenCursor(DocumentsContract.getDocumentId(uri), projection, selection)
+
+    fun createDocument(parentUri: Uri, mimeType: String, displayName: String): Uri? {
+        val dir = fileForDocId(DocumentsContract.getDocumentId(parentUri))
         if (!dir.isDirectory) return null
         var name = displayName.trim()
             .replace('/', ' ')
@@ -219,42 +224,35 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
             n++
         }
         return try {
-            if (mimeType == DIR_MIME) f.mkdirs() else f.createTextFile()
-            uriOf(ctx, dir, f)
+            if (mimeType == DIR_MIME) f.mkdirs() else f.createNewFile()
+            uriOf(dir, f)
         } catch (e: Exception) {
             null
         }
     }
 
-    override fun deleteDocument(uri: Uri) {
-        val ctx = context
-        val id = DocumentsContract.getDocumentId(uri)
-        val f = fileForDocId(ctx, id)
-        if (f == wsRoot(ctx)) throw SecurityException("不能删除工作区根目录")
-        if (f.isDirectory) {
-            f.deleteRecursively()
-        } else {
-            f.delete()
-        }
+    fun deleteDocument(uri: Uri) {
+        val f = fileForDocId(DocumentsContract.getDocumentId(uri))
+        if (f == wsRoot()) throw SecurityException("不能删除工作区根目录")
+        if (f.isDirectory) f.deleteRecursively() else f.delete()
     }
 
-    override fun renameDocument(oldUri: Uri, newDisplayName: String): Uri {
-        val ctx = context
-        val f = fileForDocId(ctx, DocumentsContract.getDocumentId(oldUri))
-        if (f == wsRoot(ctx)) throw SecurityException("不能重命名工作区根目录")
+    fun renameDocument(oldUri: Uri, newDisplayName: String): Uri {
+        val f = fileForDocId(DocumentsContract.getDocumentId(oldUri))
+        if (f == wsRoot()) throw SecurityException("不能重命名工作区根目录")
         val name = newDisplayName.trim()
-            .takeIf { it.isNotEmpty() && it !in listOf(".", "..") } ?: throw SecurityException("名称无效")
+            .takeIf { it.isNotEmpty() && it !in listOf(".", "..") }
+            ?: throw SecurityException("名称无效")
         val dest = File(f.parentFile, name)
-        if (dest.exists()) throw java.io.IOException("已存在同名文件或目录")
-        if (!f.renameTo(dest)) throw java.io.IOException("重命名失败")
-        return uriOf(ctx, f.parentFile!!, dest)
+        if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
+        if (!f.renameTo(dest)) throw FileNotFoundException("重命名失败")
+        return uriOf(f.parentFile!!, dest)
     }
 
-    override fun copyDocument(sourceUri: Uri, destParentUri: Uri): Uri {
-        val ctx = context
-        val src = fileForDocId(ctx, DocumentsContract.getDocumentId(sourceUri))
-        val destDir = fileForDocId(ctx, DocumentsContract.getDocumentId(destParentUri))
-        if (!destDir.isDirectory) throw java.io.IOException("目标不是目录")
+    fun copyDocument(sourceUri: Uri, destParentUri: Uri): Uri {
+        val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
+        val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
+        if (!destDir.isDirectory) throw FileNotFoundException("目标不是目录")
         val base = src.name
         var dest = File(destDir, base)
         var n = 1
@@ -266,22 +264,21 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
             n++
         }
         if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
-        return uriOf(ctx, destDir, dest)
+        return uriOf(destDir, dest)
     }
 
-    override fun moveDocument(sourceUri: Uri, destParentUri: Uri): Uri {
-        val ctx = context
-        val src = fileForDocId(ctx, DocumentsContract.getDocumentId(sourceUri))
-        val destDir = fileForDocId(ctx, DocumentsContract.getDocumentId(destParentUri))
+    fun moveDocument(sourceUri: Uri, destParentUri: Uri): Uri {
+        val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
+        val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
         if (src.parentFile?.absolutePath == destDir.absolutePath) {
-            return buildDoc(ctx, DocumentsContract.getDocumentId(sourceUri))
+            return buildDoc(DocumentsContract.getDocumentId(sourceUri))
         }
         if (destDir.canonicalFile.path.startsWith(src.canonicalFile.path + File.separator)) {
             throw SecurityException("不能移动到自己内部")
         }
         val dest = File(destDir, src.name)
-        if (dest.exists()) throw java.io.IOException("已存在同名文件或目录")
-        if (!src.renameTo(dest)) throw java.io.IOException("移动失败")
-        return uriOf(ctx, destDir, dest)
+        if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
+        if (!src.renameTo(dest)) throw FileNotFoundException("移动失败")
+        return uriOf(destDir, dest)
     }
 }

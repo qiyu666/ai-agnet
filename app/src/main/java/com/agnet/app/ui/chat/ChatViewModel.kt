@@ -13,6 +13,7 @@ import com.agnet.app.data.repo.AppSettings
 import com.agnet.app.data.repo.ExtraJson
 import com.agnet.app.data.repo.TcJson
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,19 @@ data class ToolNameExtra(val name: String = "")
 
 class ChatViewModel(private val app: App, private val convId: String) : ViewModel() {
     private val gson = Gson()
+
+    /**
+     * tool call 的 arguments 必须是合法 JSON，否则 OpenAI 兼容 API 报 400
+     * （"tool call arguments must be valid JSON"）。空串或残缺 JSON 一律兜底成 {}，
+     * 这样即使历史里存了脏数据（流被截断的半成品），也不会把整轮卡死。
+     */
+    private fun safeToolArgs(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return "{}"
+        // 只有能解析成非空 JSON 对象才保留；残缺 / null / 非对象 一律兜底成 {}
+        val parsed = runCatching { gson.fromJson(s, JsonObject::class.java) }.getOrNull()
+        return if (parsed != null) s else "{}"
+    }
     private val client = app.llm()
     private val tools = app.tools()
     private val _ui = MutableStateFlow(ChatUiState())
@@ -346,7 +360,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
                             val calls = extra?.toolCalls.orEmpty().map { tc ->
                                 ToolCall(
                                     id = tc.id,
-                                    function = Fn(tc.name, tc.args.ifBlank { "{}" })
+                                    function = Fn(tc.name, safeToolArgs(tc.args))
                                 )
                             }
                             add(
@@ -425,7 +439,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
             } catch (e: CancellationException) {
                 // User stopped mid-stream: keep whatever was generated.
                 val calls = acc.values.filter { it.name.isNotBlank() }.map { t ->
-                    TcJson(t.id.ifBlank { newCallId() }, t.name, t.args.toString().ifBlank { "{}" })
+                    TcJson(t.id.ifBlank { newCallId() }, t.name, safeToolArgs(t.args.toString()))
                 }
                 withContext(NonCancellable) {
                     persistAssistant(content.toString(), reasoning.toString(), calls, stopped = true)
@@ -434,7 +448,7 @@ class ChatViewModel(private val app: App, private val convId: String) : ViewMode
             }
 
             val calls = acc.values.filter { it.name.isNotBlank() }.map { t ->
-                TcJson(t.id.ifBlank { newCallId() }, t.name, t.args.toString().ifBlank { "{}" })
+                TcJson(t.id.ifBlank { newCallId() }, t.name, safeToolArgs(t.args.toString()))
             }
             persistAssistant(content.toString(), reasoning.toString(), calls, stopped = false)
 

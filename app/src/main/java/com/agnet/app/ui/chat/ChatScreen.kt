@@ -85,6 +85,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +94,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -815,12 +817,26 @@ private fun ToolCallsPanel(calls: List<TcJson>, all: List<MessageEntity>) {
 /** 折叠/展开箭头，点击切换状态（由外层 remember 控制）。 */
 @Composable
 private fun CollapsibleArrow(expanded: Boolean, p: Palette) {
-    Icon(
-        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-        contentDescription = "展开/折叠",
-        tint = p.sub,
-        modifier = Modifier.size(14.dp)
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else 180f,
+        label = "collapseArrow"
     )
+    Box(
+        Modifier
+            .size(24.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(p.accent.copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Rounded.ExpandLess,
+            contentDescription = "展开/折叠",
+            tint = p.accent,
+            modifier = Modifier
+                .size(14.dp)
+                .rotate(rotation)
+        )
+    }
 }
 
 @Composable
