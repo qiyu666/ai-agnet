@@ -40,10 +40,36 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         private val DOC_COLS = arrayOf("documentId", "mime_type", "display_name", "last_modified")
     }
 
-    private fun ctx(): Context = context ?: throw IllegalStateException("provider not attached")
+    private fun ctx(): Context =
+        context ?: throw FileNotFoundException("provider not attached")
 
-    private fun wsRoot(): File =
-        (ctx().applicationContext as App).workDir().canonicalFile
+    /**
+     * 工作区根目录。任何意外（App 还没初始化完、路径不可用）都兜底到 app 私有目录，
+     * 保证 provider 的方法调用绝不会把 App 进程打死。
+     */
+    private fun wsRoot(): File {
+        val c = context
+        val fallback = File(c?.filesDir ?: File("/data/data/" + (c?.packageName ?: "com.agnet.app")), "workspace")
+        val app = c?.applicationContext as? App
+        return runCatching {
+            (app?.workDir() ?: fallback).apply { mkdirs() }.canonicalFile
+        }.getOrNull() ?: fallback.apply { mkdirs() }.canonicalFile
+    }
+
+    /**
+     * 统一异常守卫：ContentProvider 方法经 binder 从系统进程调入、跑在 App 进程内，
+     * 抛未捕获的 RuntimeException/SecurityException 会直接让 App 进程崩溃。
+     * 框架只把 FileNotFoundException 当作"合法失败"，所以把一切意外都转成它。
+     */
+    private inline fun <T> guarded(what: String, block: () -> T): T {
+        try {
+            return block()
+        } catch (e: FileNotFoundException) {
+            throw e
+        } catch (e: Exception) {
+            throw FileNotFoundException("$what: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
 
     /** docId → 工作区内真实文件；拒绝任何越界（..、符号链接逃出）。 */
     private fun fileForDocId(docId: String): File {
@@ -53,13 +79,13 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         if (rel.isNotEmpty()) {
             for (p in rel.split('/')) {
                 if (p == ".." || p == "." || p.isBlank() || p.length > 255) {
-                    throw SecurityException("非法 docId: $docId")
+                    throw FileNotFoundException("非法 docId: $docId")
                 }
             }
         }
         val f = if (rel.isEmpty()) root else File(root, rel).canonicalFile
         if (f != root && !f.path.startsWith(root.path + File.separator)) {
-            throw SecurityException("路径越界: $docId")
+            throw FileNotFoundException("路径越界: $docId")
         }
         return f
     }
@@ -106,12 +132,14 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     // ============================================================ roots
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
-        val cursor = MatrixCursor(ROOT_COLS, 1)
-        val flags = DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD or
-            DocumentsContract.Root.FLAG_SUPPORTS_CREATE or
-            DocumentsContract.Root.FLAG_SUPPORTS_RECENTS
-        cursor.addRow(arrayOf<Any>(ROOT_ID, buildDoc(""), TITLE, flags, 0, true))
-        return cursor
+        return runCatching {
+            val cursor = MatrixCursor(ROOT_COLS, 1)
+            val flags = DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD or
+                DocumentsContract.Root.FLAG_SUPPORTS_CREATE or
+                DocumentsContract.Root.FLAG_SUPPORTS_RECENTS
+            cursor.addRow(arrayOf<Any>(ROOT_ID, buildDoc(""), TITLE, flags, 0, true))
+            cursor
+        }.getOrElse { MatrixCursor(ROOT_COLS, 0) }
     }
 
     // 现代框架（API 24+）的根管理方法；stub 里没有同名 Uri 版，不带 override
@@ -135,43 +163,49 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     // ============================================================ 核心逻辑
 
     private fun openFileFor(docId: String, mode: String): ParcelFileDescriptor {
-        val f = fileForDocId(docId)
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode))
+        return guarded("open $docId") {
+            val f = fileForDocId(docId)
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode))
+        }
     }
 
     private fun singleDocCursor(docId: String, projection: Array<out String>?): Cursor {
-        val f = fileForDocId(docId)
-        if (!f.exists()) throw FileNotFoundException(docId)
-        val cols = projection ?: DOC_COLS
-        val values = mapOf(
-            "documentId" to docId,
-            "mime_type" to mimeOf(f),
-            "display_name" to f.name,
-            "last_modified" to f.lastModified()
-        )
-        val cursor = MatrixCursor(cols, 1)
-        cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
-        return cursor
+        return guarded("query $docId") {
+            val f = fileForDocId(docId)
+            if (!f.exists()) throw FileNotFoundException(docId)
+            val cols = projection ?: DOC_COLS
+            val values = mapOf(
+                "documentId" to docId,
+                "mime_type" to mimeOf(f),
+                "display_name" to f.name,
+                "last_modified" to f.lastModified()
+            )
+            val cursor = MatrixCursor(cols, 1)
+            cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
+            cursor
+        }
     }
 
     private fun childrenCursor(parentDocId: String, projection: Array<out String>?, selection: String?): Cursor {
-        val dir = fileForDocId(parentDocId)
-        if (!dir.isDirectory) throw FileNotFoundException(dir.path)
-        val cols = projection ?: DOC_COLS
-        val cursor = MatrixCursor(cols, 0)
-        val children = dir.listFiles()?.sortedWith(
-            compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
-        ) ?: emptyList()
-        for (c in children) {
-            val values = mapOf(
-                "documentId" to docIdForFile(dir, c),
-                "mime_type" to mimeOf(c),
-                "display_name" to c.name,
-                "last_modified" to c.lastModified()
-            )
-            cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
+        return guarded("list $parentDocId") {
+            val dir = fileForDocId(parentDocId)
+            if (!dir.isDirectory) throw FileNotFoundException(dir.path)
+            val cols = projection ?: DOC_COLS
+            val cursor = MatrixCursor(cols, 0)
+            val children = dir.listFiles()?.sortedWith(
+                compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
+            ) ?: emptyList()
+            for (c in children) {
+                val values = mapOf(
+                    "documentId" to docIdForFile(dir, c),
+                    "mime_type" to mimeOf(c),
+                    "display_name" to c.name,
+                    "last_modified" to c.lastModified()
+                )
+                cursor.addRow(cols.map { values[it] ?: "" }.toTypedArray())
+            }
+            cursor
         }
-        return cursor
     }
 
     // ============================================================ stub 要求的 String 版抽象方法
@@ -208,77 +242,87 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     ): Cursor = childrenCursor(DocumentsContract.getDocumentId(uri), projection, selection)
 
     fun createDocument(parentUri: Uri, mimeType: String, displayName: String): Uri? {
-        val dir = fileForDocId(DocumentsContract.getDocumentId(parentUri))
-        if (!dir.isDirectory) return null
-        var name = displayName.trim()
-            .replace('/', ' ')
-            .takeIf { it.isNotEmpty() && it !in listOf(".", "..") } ?: "新建文件"
-        val base = name
-        var f = File(dir, name)
-        var n = 1
-        while (f.exists()) {
-            val dot = base.lastIndexOf('.')
-            val stem = if (dot > 0) base.substring(0, dot) else base
-            val ext = if (dot > 0) base.substring(dot) else ""
-            f = File(dir, "$stem ($n)$ext")
-            n++
-        }
-        return try {
-            if (mimeType == DIR_MIME) f.mkdirs() else f.createNewFile()
-            uriOf(dir, f)
-        } catch (e: Exception) {
-            null
+        return guarded("create") {
+            val dir = fileForDocId(DocumentsContract.getDocumentId(parentUri))
+            if (!dir.isDirectory) return@guarded null
+            var name = displayName.trim()
+                .replace('/', ' ')
+                .takeIf { it.isNotEmpty() && it !in listOf(".", "..") } ?: "新建文件"
+            val base = name
+            var f = File(dir, name)
+            var n = 1
+            while (f.exists()) {
+                val dot = base.lastIndexOf('.')
+                val stem = if (dot > 0) base.substring(0, dot) else base
+                val ext = if (dot > 0) base.substring(dot) else ""
+                f = File(dir, "$stem ($n)$ext")
+                n++
+            }
+            try {
+                if (mimeType == DIR_MIME) f.mkdirs() else f.createNewFile()
+                uriOf(dir, f)
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 
     fun deleteDocument(uri: Uri) {
-        val f = fileForDocId(DocumentsContract.getDocumentId(uri))
-        if (f == wsRoot()) throw SecurityException("不能删除工作区根目录")
-        if (f.isDirectory) f.deleteRecursively() else f.delete()
+        guarded("delete") {
+            val f = fileForDocId(DocumentsContract.getDocumentId(uri))
+            if (f == wsRoot()) throw FileNotFoundException("不能删除工作区根目录")
+            if (f.isDirectory) f.deleteRecursively() else f.delete()
+        }
     }
 
     fun renameDocument(oldUri: Uri, newDisplayName: String): Uri {
-        val f = fileForDocId(DocumentsContract.getDocumentId(oldUri))
-        if (f == wsRoot()) throw SecurityException("不能重命名工作区根目录")
-        val name = newDisplayName.trim()
-            .takeIf { it.isNotEmpty() && it !in listOf(".", "..") }
-            ?: throw SecurityException("名称无效")
-        val dest = File(f.parentFile, name)
-        if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
-        if (!f.renameTo(dest)) throw FileNotFoundException("重命名失败")
-        return uriOf(f.parentFile!!, dest)
+        return guarded("rename") {
+            val f = fileForDocId(DocumentsContract.getDocumentId(oldUri))
+            if (f == wsRoot()) throw FileNotFoundException("不能重命名工作区根目录")
+            val name = newDisplayName.trim()
+                .takeIf { it.isNotEmpty() && it !in listOf(".", "..") }
+                ?: throw FileNotFoundException("名称无效")
+            val dest = File(f.parentFile, name)
+            if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
+            if (!f.renameTo(dest)) throw FileNotFoundException("重命名失败")
+            uriOf(f.parentFile!!, dest)
+        }
     }
 
     fun copyDocument(sourceUri: Uri, destParentUri: Uri): Uri {
-        val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
-        val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
-        if (!destDir.isDirectory) throw FileNotFoundException("目标不是目录")
-        val base = src.name
-        var dest = File(destDir, base)
-        var n = 1
-        while (dest.exists()) {
-            val dot = base.lastIndexOf('.')
-            val stem = if (dot > 0) base.substring(0, dot) else base
-            val ext = if (dot > 0) base.substring(dot) else ""
-            dest = File(destDir, "$stem ($n)$ext")
-            n++
+        return guarded("copy") {
+            val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
+            val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
+            if (!destDir.isDirectory) throw FileNotFoundException("目标不是目录")
+            val base = src.name
+            var dest = File(destDir, base)
+            var n = 1
+            while (dest.exists()) {
+                val dot = base.lastIndexOf('.')
+                val stem = if (dot > 0) base.substring(0, dot) else base
+                val ext = if (dot > 0) base.substring(dot) else ""
+                dest = File(destDir, "$stem ($n)$ext")
+                n++
+            }
+            if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
+            uriOf(destDir, dest)
         }
-        if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
-        return uriOf(destDir, dest)
     }
 
     fun moveDocument(sourceUri: Uri, destParentUri: Uri): Uri {
-        val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
-        val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
-        if (src.parentFile?.absolutePath == destDir.absolutePath) {
-            return buildDoc(DocumentsContract.getDocumentId(sourceUri))
+        return guarded("move") {
+            val src = fileForDocId(DocumentsContract.getDocumentId(sourceUri))
+            val destDir = fileForDocId(DocumentsContract.getDocumentId(destParentUri))
+            if (src.parentFile?.absolutePath == destDir.absolutePath) {
+                return@guarded buildDoc(DocumentsContract.getDocumentId(sourceUri))
+            }
+            if (destDir.canonicalFile.path.startsWith(src.canonicalFile.path + File.separator)) {
+                throw FileNotFoundException("不能移动到自己内部")
+            }
+            val dest = File(destDir, src.name)
+            if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
+            if (!src.renameTo(dest)) throw FileNotFoundException("移动失败")
+            uriOf(destDir, dest)
         }
-        if (destDir.canonicalFile.path.startsWith(src.canonicalFile.path + File.separator)) {
-            throw SecurityException("不能移动到自己内部")
-        }
-        val dest = File(destDir, src.name)
-        if (dest.exists()) throw FileNotFoundException("已存在同名文件或目录")
-        if (!src.renameTo(dest)) throw FileNotFoundException("移动失败")
-        return uriOf(destDir, dest)
     }
 }
