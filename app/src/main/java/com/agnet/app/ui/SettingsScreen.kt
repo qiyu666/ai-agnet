@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -90,6 +91,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agnet.app.App
+import com.agnet.app.CrashReporter
 import com.agnet.app.api.ModelLimits
 import com.agnet.app.api.ProviderPreset
 import com.agnet.app.api.RemoteModel
@@ -125,6 +127,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
         "appearance" -> SettingsAppearancePage(app, s, onBack = { page = "" })
         "data" -> SettingsDataPage(app, onBack = { page = "" })
         "about" -> SettingsAboutPage(onBack = { page = "" })
+        "crash" -> SettingsCrashPage(app, onBack = { page = "" })
         else -> SettingsRoot(app, s, onBack = onBack, onOpen = { page = it })
     }
 }
@@ -262,6 +265,11 @@ private fun SettingsRoot(
                 onOpen("data")
             }
             SettingsRow(Icons.Rounded.Info, "关于 Agentic", "版本 1.1.0") { onOpen("about") }
+            SettingsRow(
+                Icons.Rounded.Warning,
+                "闪退报告",
+                "查看 / 复制上次崩溃日志"
+            ) { onOpen("crash") }
         }
     }
 }
@@ -1246,6 +1254,52 @@ private fun SettingsDataPage(app: App, onBack: () -> Unit) {
 }
 
 // ------------------------------------------------------------ 关于
+
+// ------------------------------------------------------------ 闪退报告
+
+@Composable
+private fun SettingsCrashPage(app: App, onBack: () -> Unit) {
+    val p = LocalPalette.current
+    var copied by remember { mutableStateOf(false) }
+    val crash = remember { CrashReporter.lastCrash(app) }
+    SettingsPageScaffold("闪退报告", onBack) {
+        CardBox {
+            if (crash.isNullOrBlank()) {
+                Text("暂无闪退记录。", color = p.text, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "发生闪退时会自动把崩溃日志复制到剪贴板，并存在这里；下次正常打开 App 也能再取。",
+                    color = p.sub, fontSize = 11.sp, lineHeight = 16.sp
+                )
+            } else {
+                Text(
+                    crash,
+                    color = p.text,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 15.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            CrashReporter.copyToClipboard(app, crash)
+                            copied = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (copied) "已复制到剪贴板" else "复制到剪贴板", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            CrashReporter.clear(app)
+                            copied = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清除记录", fontSize = 12.sp) }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettingsAboutPage(onBack: () -> Unit) {

@@ -28,6 +28,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         val dao = AppDatabase.build(this)
         db = dao.db
         chatRepo = ChatRepository(dao.convDao, dao.msgDao)
